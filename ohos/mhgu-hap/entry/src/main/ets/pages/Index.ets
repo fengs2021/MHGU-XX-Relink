@@ -120,7 +120,10 @@ struct Index {
         if (!fs.accessSync(p)) fs.mkdirSync(p);
       }
       this.gameDir = base;
-      if (!this.configDir) this.configDir = this.ctx.filesDir;  // default: app sandbox
+      // NOTE: do NOT default configDir to the sandbox here. The setup wizard keys off 'is a config
+      // folder picked', so pre-filling it silently skipped step 1 on every fresh install: no picker ->
+      // no persist grant -> no configUri -> the log copy in saveLogsToConfig returned early. start()
+      // already falls back to the sandbox for the runtime root, so an empty value is safe.
     } catch (e) { /* ignore */ }
     try {
       this.moduleType = 'module=' + (this.mhgu === undefined ? 'UNDEFINED' : typeof this.mhgu) +
@@ -278,8 +281,9 @@ struct Index {
     if (this.srcUri) gameAlive = await this.grantAlive(this.srcUri, false);
     this.uiLog('grants: config=' + cfgAlive.toString() + ' game=' + gameAlive.toString());
     // Two-step setup, then straight into the game on every later launch.
-    if (!this.configDir) this.setupStep = 0;
-    else if (!this.sourceDir) this.setupStep = 1;
+    // The uri is the grant itself: a saved path without a uri can never be opened natively.
+    if (this.configUri.length === 0) this.setupStep = 0;
+    else if (this.srcUri.length === 0) this.setupStep = 1;
     else this.setupStep = 2;
     if (this.setupStep === 2 && !cfgAlive) {
       this.setupStep = 0;
@@ -861,22 +865,6 @@ struct Index {
               Button('改游戏文件夹').height(38).fontSize(12).fontColor('#C9B18A')
                 .backgroundColor('#4A3520').borderRadius(6).onClick(() => { this.setupStep = 1; })
             }.margin({ top: 14 })
-            Row({ space: 10 }) {
-              Button('诊断').height(38).fontSize(12).fontColor('#E8D9B8')
-                .backgroundColor('#5A3F26').borderRadius(6)
-                .onClick(() => { this.runDiag(); })
-              Button('导出日志').height(38).fontSize(12).fontColor('#E8D9B8')
-                .backgroundColor('#5A3F26').borderRadius(6)
-                .onClick(() => { this.saveDiag(); })
-            }.margin({ top: 10 })
-            if (this.diagText.length > 0) {
-              Scroll() {
-                Text(this.diagText).fontSize(9).fontColor('#C9B18A').width('100%')
-                  .copyOption(CopyOptions.LocalDevice)
-              }
-              .width('90%').height(170).margin({ top: 10 })
-              .backgroundColor('#1A0F0A').borderRadius(6).padding(6)
-            }
           }
 
           Blank().layoutWeight(1)
@@ -886,7 +874,23 @@ struct Index {
             Text('✓ 游戏：' + (this.sourceDir || '(未选择)'))
               .fontSize(11).fontColor(this.sourceDir ? '#8FBF7A' : '#A9906A').width('100%')
               .margin({ top: 3 }).maxLines(1)
-            Text(this.status).fontSize(11).fontColor('#A9906A').width('100%').margin({ top: 6 }).maxLines(2)
+            Text(this.status).fontSize(11).fontColor('#A9906A').width('100%').margin({ top: 6 }).maxLines(3)
+            Row({ space: 10 }) {
+              Button('诊断').height(34).fontSize(11).fontColor('#E8D9B8')
+                .backgroundColor('#5A3F26').borderRadius(6)
+                .onClick(() => { this.runDiag(); })
+              Button('导出日志').height(34).fontSize(11).fontColor('#E8D9B8')
+                .backgroundColor('#5A3F26').borderRadius(6)
+                .onClick(() => { this.saveDiag(); })
+            }.margin({ top: 8 })
+            if (this.diagText.length > 0) {
+              Scroll() {
+                Text(this.diagText).fontSize(9).fontColor('#C9B18A').width('100%')
+                  .copyOption(CopyOptions.LocalDevice)
+              }
+              .width('100%').height(150).margin({ top: 8 })
+              .backgroundColor('#1A0F0A').borderRadius(6).padding(6)
+            }
           }.width('86%').alignItems(HorizontalAlign.Start).margin({ bottom: 16 })
         }
         .width('100%').height('100%')
