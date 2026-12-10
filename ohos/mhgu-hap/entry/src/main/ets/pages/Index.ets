@@ -255,11 +255,11 @@ struct Index {
       try { prc = this.mhgu.probe(this.sourceDir); }
       catch (e6) { prc = -99; this.uiLog('probe threw: ' + this.err(e6)); }
       this.uiLog('probe(' + this.sourceDir + ') = ' + prc.toString());
-      if (prc === -1 || prc === -13) {
-        // Native open() of the picked tree is refused while ArkTS can read it: the path form needs
-        // the system-wide "all files access" grant, which is per app.
-        this.status = '无法直接读取游戏文件夹：请到 设置>应用>MHGU Recomp v2>文件管理 开启"所有文件访问"，再重新选择游戏文件夹';
-        this.uiLog('native open refused (probe=' + prc.toString() + '): all-files-access needed');
+      if (prc !== 0) {
+        // No "all files access" toggle exists on this system, so the only useful next step is evidence:
+        // runDiag() prints what ArkTS and native each measure, and 导出日志 saves it as a file.
+        this.status = '游戏文件夹打不开（native probe=' + prc.toString() + '）。点「诊断」看详情，或重新选择一次文件夹';
+        this.uiLog('native probe refused (' + prc.toString() + '): see diag');
       }
       this.dirValid = prc === 0;
       if (this.dirValid) {
@@ -552,6 +552,9 @@ struct Index {
   }
 
   private uiLog(msg: string): void {
+    // hilog is the channel that always works: it needs no file permission, so "hdc hilog -T MHGU"
+    // still shows everything when the config folder's grant is dead and the copy below cannot land.
+    try { hilog.info(0x4D4755, 'MHGU', '%{public}s', msg); } catch (eH) { /* ignore */ }
     try {
       const p: string = this.ctx.filesDir + '/ui.log';
       const f = fs.openSync(p, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.APPEND);
@@ -563,6 +566,96 @@ struct Index {
   private err(e: object): string {
     const err = e as Error;
     return (err && err.message) ? err.message : JSON.stringify(e);
+  }
+
+  /* ---- diagnostics -------------------------------------------------------------------------
+     The config folder's log copy needs a live grant, and the system has no "all files access"
+     toggle to fall back on, so the channel that always works is a) what is drawn on this screen
+     and b) hilog. runDiag() measures every capability in one pass; saveDiag() writes the result
+     through a save-picker URI, which needs no permission beyond that URI. */
+  @State diagText: string = '';
+
+  private probeArkts(dir: string, sub: string): string {
+    if (!dir) return 'n/a';
+    try {
+      const f = fs.openSync(dir + '/' + sub, fs.OpenMode.READ_ONLY);
+      fs.closeSync(f);
+      return 'ok';
+    } catch (e) { return 'fail: ' + this.err(e); }
+  }
+
+  private probeDirArkts(dir: string, sub: string): string {
+    if (!dir) return 'n/a';
+    try {
+      const n: string[] = fs.listFileSync(sub ? dir + '/' + sub : dir);
+      return 'ok(' + n.length.toString() + ')';
+    } catch (e) { return 'fail: ' + this.err(e); }
+  }
+
+  private probeWriteArkts(dir: string): string {
+    if (!dir) return 'n/a';
+    try {
+      const p: string = dir + '/.mhgu_write_probe';
+      const f = fs.openSync(p, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(f.fd, 'probe');
+      fs.closeSync(f);
+      try { fs.unlinkSync(p); } catch (e2) { /* ignore */ }
+      return 'ok';
+    } catch (e) { return 'fail: ' + this.err(e); }
+  }
+
+  private tailOf(path: string, max: number): string {
+    try {
+      const t: string = fs.readTextSync(path);
+      return t.length > max ? t.substring(t.length - max) : t;
+    } catch (e) { return '(unreadable: ' + this.err(e) + ')'; }
+  }
+
+  private async runDiag(): Promise<void> {
+    const L: string[] = [];
+    L.push('--- 诊断 ' + new Date().toISOString() + ' ---');
+    L.push('filesDir  = ' + this.ctx.filesDir);
+    L.push('configDir = ' + (this.configDir || '(未选)'));
+    L.push('gameDir   = ' + (this.sourceDir || '(未选)'));
+    L.push('configUri = ' + (this.configUri || '(无)'));
+    L.push('gameUri   = ' + (this.srcUri || '(无)'));
+    L.push('playDir   = ' + (this.playDir || '(空)'));
+    // ArkTS side (same open() syscall the native runtime uses)
+    L.push('arkts open   game/exefs/main  = ' + this.probeArkts(this.sourceDir, 'exefs/main'));
+    L.push('arkts opendir game/romfs     = ' + this.probeDirArkts(this.sourceDir, 'romfs'));
+    L.push('arkts opendir config/mods    = ' + this.probeDirArkts(this.configDir, 'mods'));
+    L.push('arkts write  config/         = ' + this.probeWriteArkts(this.configDir));
+    // native side (the authority for the launch decision)
+    let prc = -99;
+    try { prc = this.mhgu.probe(this.sourceDir); } catch (e) { prc = -99; }
+    L.push('native probe = ' + prc.toString() + (prc === 0 ? ' (ok)' : prc === -2 ? ' (ENOENT)' : prc === -13 ? ' (EACCES)' : prc === -1 ? ' (EPERM/bad arg)' : ''));
+    // persisted grants: a reinstall drops them and only the picker can renew them
+    if (this.configUri) L.push('grant config alive = ' + (await this.grantAlive(this.configUri, true)).toString());
+    if (this.srcUri) L.push('grant game   alive = ' + (await this.grantAlive(this.srcUri, false)).toString());
+    L.push('--- ui.log 末尾 ---');
+    L.push(this.tailOf(this.ctx.filesDir + '/ui.log', 4000));
+    L.push('--- direct_probe.log ---');
+    L.push(this.tailOf(this.ctx.filesDir + '/direct_probe.log', 1200));
+    this.diagText = L.join('\n');
+    this.uiLog('diag: arkts=' + this.probeArkts(this.sourceDir, 'exefs/main') + ' native=' + prc.toString());
+  }
+
+  private async saveDiag(): Promise<void> {
+    try {
+      if (this.diagText.length === 0) await this.runDiag();
+      const opt = new picker.DocumentSaveOptions();
+      opt.newFileNames = ['mhgu-diag.txt'];
+      const uris: string[] = await new picker.DocumentViewPicker(this.ctx).save(opt);
+      if (!uris || uris.length === 0) { this.status = '已取消'; return; }
+      const f = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(f.fd, this.diagText + '\n');
+      fs.closeSync(f);
+      this.status = '诊断已保存到 ' + uris[0];
+      this.uiLog('diag saved -> ' + uris[0]);
+    } catch (e) {
+      this.status = '保存失败: ' + this.err(e);
+      this.uiLog('saveDiag failed: ' + this.err(e));
+    }
   }
 
   private onSurfaceChanged(rect: SurfaceRect): void {
@@ -730,7 +823,7 @@ struct Index {
         // Minimal launcher. Two setup steps on first run (config folder, then game folder), then the
         // game starts by itself; later launches never show this screen at all.
         Column() {
-          Text('MHGU Relink').fontSize(26).fontWeight(FontWeight.Bold).fontColor('#D4A02A')
+          Text('MHGU XX').fontSize(26).fontWeight(FontWeight.Bold).fontColor('#D4A02A')
             .margin({ top: 26, bottom: 4 })
 
           if (this.setupStep < 2) {
@@ -768,6 +861,22 @@ struct Index {
               Button('改游戏文件夹').height(38).fontSize(12).fontColor('#C9B18A')
                 .backgroundColor('#4A3520').borderRadius(6).onClick(() => { this.setupStep = 1; })
             }.margin({ top: 14 })
+            Row({ space: 10 }) {
+              Button('诊断').height(38).fontSize(12).fontColor('#E8D9B8')
+                .backgroundColor('#5A3F26').borderRadius(6)
+                .onClick(() => { this.runDiag(); })
+              Button('导出日志').height(38).fontSize(12).fontColor('#E8D9B8')
+                .backgroundColor('#5A3F26').borderRadius(6)
+                .onClick(() => { this.saveDiag(); })
+            }.margin({ top: 10 })
+            if (this.diagText.length > 0) {
+              Scroll() {
+                Text(this.diagText).fontSize(9).fontColor('#C9B18A').width('100%')
+                  .copyOption(CopyOptions.LocalDevice)
+              }
+              .width('90%').height(170).margin({ top: 10 })
+              .backgroundColor('#1A0F0A').borderRadius(6).padding(6)
+            }
           }
 
           Blank().layoutWeight(1)
