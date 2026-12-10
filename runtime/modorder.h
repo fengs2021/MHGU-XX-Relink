@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 const char *mods_dir(void);
+#define MODS_SEARCH_DEPTH 8
 // The folder named `want` (any case) in dir or up to `depth` levels below it, shallowest first
 bool mods_find_dir(const char *dir, const char *want, int depth, char *out, size_t n);
 // The folder of mod `name` to layer over the RomFS (its romfs/, else its bare nativeNX/'s parent)
@@ -25,6 +26,9 @@ int mods_installed(ModEntry *out, int max);
 // Writes mods/load_order.txt for the list, in this order (mods that are off as "# off: name"); false with `err`
 // set when it can't
 bool mods_save_order(const ModEntry *e, int n, char *err, size_t errsz);
+// Deletes every mod folder in mods_dir() (load_order.txt is kept but rewritten empty). false with err
+// set when any folder refused to go.
+bool mods_clear_all(char *err, size_t errsz);
 
 // What a mod pair changes in common
 #define MODSCAN_FIELD 160

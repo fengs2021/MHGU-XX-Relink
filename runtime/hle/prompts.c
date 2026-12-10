@@ -24,8 +24,7 @@
 // Which input: the button's action in the context on screen (the menus, a town, a hunt; actions.c), its binding for
 // the keyboard and mouse (its own, the one it follows, or the device's default: actions.c act_default_binding), else
 // what the settings' keybinds give that button (Tier 0). A key's name is drawn with the game's festa font (its first
-// glyph page, the letters measured from their ink; an HD font mod's, BC3 with 48 px letters, scaled to the game's 24 px),
-// short: "SPC", "ENT", "F5", arrows as arrows.
+// glyph page, the letters measured from their ink), short: "SPC", "ENT", "F5", arrows as arrows.
 //
 // Render thread (prompts_frame, at present; prompts_texture_seen from the texture upload).
 #include <math.h>
@@ -42,10 +41,10 @@
 #include "../hle.h"
 #include "../romfs.h"
 #include "../settings_panel.h"
-#include "chat.h"
 #include "input.h"
 #include "input_view.h"
 #include "menuptr.h"
+#include "mousecam.h"
 #include "prompt_icons.h"
 
 #define ARC_PATH   "nativeNX/loc/arc/resident.arc"
@@ -58,15 +57,12 @@
 // A cell: its box in the sheet (what was the glyph's, cleared), the Switch button it is (or two: a pair of D-pad
 // directions, the button font's KEY_UD / KEY_RL). The picture is drawn 24 x 24, then fitted into the box.
 typedef struct { int x, y, w, h, btn, btn2; } Cell;
-// The chat key's cell: the button font's glyph 'o' (72, 216), which fontIcon names none of, so no text of the game draws
-// it; the chat key's prompt in the button guide does (runtime/hle/chat.c), with the key's cap on it whatever the device
-#define CHAT_CELL (16 + 3)
 #define G(x, y, b) {x, y, 24, 24, b, -1}  // (the button font's 24 x 24 cells)
 static const Cell font_cells[] = {
     G(0, 0, BTN_Y), G(24, 0, BTN_X), G(48, 0, BTN_B), G(72, 0, BTN_A), G(96, 0, BTN_L), G(0, 24, BTN_R),
     G(120, 24, BTN_ZL), G(144, 24, BTN_ZR), G(0, 72, BTN_PLUS), G(24, 72, BTN_MINUS), G(168, 24, BTN_LSTICK),
     G(192, 24, BTN_RSTICK), G(72, 24, BTN_UP), G(96, 24, BTN_RIGHT), G(0, 48, BTN_DOWN), G(24, 48, BTN_LEFT),
-    {48, 48, 24, 24, BTN_UP, BTN_DOWN}, {72, 48, 24, 24, BTN_RIGHT, BTN_LEFT}, G(72, 216, CHAT_CELL),
+    {48, 48, 24, 24, BTN_UP, BTN_DOWN}, {72, 48, 24, 24, BTN_RIGHT, BTN_LEFT},
 };
 #undef G
 // (the HUD sheets' boxes: each picture's ink, measured, and a texel around it)
@@ -275,84 +271,41 @@ static void region_encode(int sw, int sh, const uint8_t *rgba, uint8_t *data, in
 }
 
 // ------------------------------------------------------------------ the festa font's letters
-// The first glyph page's mip 0, block-linear: RGBA8 (tex format 7: the game's, 1024 x 1024 with 24 px letters) or BC3
-// (0x17: an HD font mod's, e.g. the Korean patch's, with 48 px letters). The ink is the alpha.
-typedef struct { const uint8_t *data; uint32_t w, h, bh; bool bc3; } Page;
-static int g_font_px, g_font_fmt;  // (the font read: its letters' size and its page's format, for the log)
-static bool page_open(Page *p, const uint8_t *t, uint32_t size) {
-    int fmt = -1;
-    const uint8_t *d = tex_data(t, size, &p->w, &p->h, &fmt);
-    g_font_fmt = fmt;
-    if (!d || !p->w || !p->h || (fmt != 7 && fmt != 0x17) || (fmt == 0x17 && (p->w % 4 || p->h % 4))) return false;
-    p->data = d, p->bc3 = fmt == 0x17;
-    // (mip 0's bytes in its layout: rows of 64-byte GOBs, whole blocks of them high)
-    uint64_t row, rows, gob_rows;
-    if (p->bc3) row = ((uint64_t)p->w / 4 * 16 + 63) / 64 * 64, rows = p->h / 4, gob_rows = 8u << bh_log2((int)p->h);
-    else {
-        p->bh = 1;
-        while (p->bh < (p->h + 7) / 8 && p->bh < 16) p->bh <<= 1;
-        row = ((uint64_t)p->w * 4 + 63) / 64 * 64, rows = p->h, gob_rows = 8ull * p->bh;
-    }
-    return (uint64_t)(d - t) + row * ((rows + gob_rows - 1) / gob_rows * gob_rows) <= size;
-}
-static int page_alpha(const Page *p, uint32_t x, uint32_t y) {
-    if (x >= p->w || y >= p->h) return 0;
-    if (p->bc3) {
-        uint8_t px[16][4];
-        bc3_decode_block(p->data + block_off((int)p->w, (int)p->h, (int)(x / 4), (int)(y / 4)), px);
-        return px[(y % 4) * 4 + x % 4][3];
-    }
-    uint32_t bh = p->bh, gobs_w = (p->w * 4 + 63) / 64, bx = x * 4;  // (textlayout.c's reading)
+// (mip 0 of an RGBA8 block-linear page: textlayout.c's reading)
+static int page_alpha(const uint8_t *data, uint32_t w, uint32_t h, uint32_t x, uint32_t y) {
+    if (x >= w || y >= h) return 0;
+    uint32_t bh = 1;
+    while (bh < (h + 7) / 8 && bh < 16) bh <<= 1;
+    uint32_t gobs_w = (w * 4 + 63) / 64, bx = x * 4;
     uint32_t off = (y / (8 * bh)) * gobs_w * bh * 512 + (bx / 64) * bh * 512 + ((y % (8 * bh)) / 8) * 512 +
                    ((bx % 64) / 32) * 256 + ((y % 8) / 2) * 64 + ((bx % 32) / 16) * 32 + (y % 2) * 16 + bx % 16;
-    return p->data[off + 3];
+    return data[off + 3];
 }
 static bool wanted_letter(uint32_t c) {
-    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 0x2190 && c <= 0x2193) || strchr("[];,./-=`'\\#!", (int)c);
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 0x2190 && c <= 0x2193) || strchr("[];,./-=`'\\#", (int)c);
 }
-// The letters wanted, from the first page. A font bigger than the game's (its tallest wanted cell over 24 px) is
-// scaled down to 24 px by area, so the drawing below works at the game's size for any font.
 static void load_font(FILE *f) {
     uint32_t gsize = 0, psize = 0;
     uint8_t *gfd = arc_entry(f, FONT_NAME, &gsize), *tex = arc_entry(f, PAGE_NAME, &psize);
-    Page page;
-    bool gfd_ok = gfd && gsize >= 0x48 && !memcmp(gfd, "GFD", 4), page_ok = gfd_ok && tex && page_open(&page, tex, psize);
-    if (page_ok) {
+    uint32_t pw, ph;
+    int pfmt;
+    const uint8_t *page = tex ? tex_data(tex, psize, &pw, &ph, &pfmt) : NULL;
+    if (gfd && gsize >= 0x48 && !memcmp(gfd, "GFD", 4) && page && pfmt == 7) {
         uint32_t count, name_len;
         memcpy(&count, gfd + 0x1c, 4), memcpy(&name_len, gfd + 0x44, 4);
-        uint64_t base = 0x48 + (uint64_t)name_len + 1;
-        int tall = FONT_H;
-        for (uint32_t i = 0; i < count && base + 20ull * (i + 1) <= gsize; i++) {
-            uint32_t e[3];
-            memcpy(e, gfd + base + 20ull * i, 12);
-            int h = (int)((e[2] >> 12) & 0xfff);
-            if (wanted_letter(e[0]) && !(e[1] & 0xff) && h > tall && h <= 8 * FONT_H) tall = h;  // (first page only)
-        }
-        float k = (float)tall / FONT_H;  // (font texels a letter texel)
-        g_font_px = tall;
+        uint32_t base = 0x48 + name_len + 1;
         for (uint32_t i = 0; i < count && base + 20ull * (i + 1) <= gsize && g_nletters < 160; i++) {
             uint32_t e[3];
-            memcpy(e, gfd + base + 20ull * i, 12);
-            if (!wanted_letter(e[0]) || (e[1] & 0xff)) continue;
+            memcpy(e, gfd + base + 20 * i, 12);
+            if (!wanted_letter(e[0]) || (e[1] & 0xff)) continue;  // (first page only)
             int x = (int)((e[1] >> 8) & 0xfff), y = (int)(e[1] >> 20), w = (int)(e[2] & 0xfff), h = (int)((e[2] >> 12) & 0xfff);
-            int lw = (int)ceilf((float)w / k - 0.001f), lh = (int)ceilf((float)h / k - 0.001f);
-            if (lw > 32 || lh > FONT_H) continue;
+            if (w > 32 || h > FONT_H) continue;
             Letter *l = &g_letters[g_nletters++];
-            l->code = e[0], l->w = lw;
+            l->code = e[0], l->w = w;
             memset(l->a, 0, sizeof l->a);
-            for (int r = 0; r < lh; r++)
-                for (int cx = 0; cx < lw; cx++) {  // (the cell's texels this one covers, averaged; outside the cell: blank)
-                    float sx0 = (float)cx * k, sx1 = sx0 + k, sy0 = (float)r * k, sy1 = sy0 + k, acc = 0;
-                    for (int sy = (int)sy0; sy < (int)ceilf(sy1) && sy < h; sy++)
-                        for (int sx = (int)sx0; sx < (int)ceilf(sx1) && sx < w; sx++) {
-                            float wx = fminf((float)sx + 1, sx1) - fmaxf((float)sx, sx0), wy = fminf((float)sy + 1, sy1) - fmaxf((float)sy, sy0);
-                            if (wx > 0 && wy > 0) acc += (float)page_alpha(&page, (uint32_t)(x + sx), (uint32_t)(y + sy)) * wx * wy;
-                        }
-                    l->a[r * 32 + cx] = (uint8_t)fminf(acc / (k * k) + 0.5f, 255.0f);
-                }
+            for (int r = 0; r < h; r++)
+                for (int cx = 0; cx < w; cx++) l->a[r * 32 + cx] = (uint8_t)page_alpha(page, pw, ph, (uint32_t)(x + cx), (uint32_t)(y + r));
         }
-    } else if (gfd_ok && tex) {
-        LOG("[prompts] festa font: glyph page %s not read (format 0x%x: RGBA8 0x7 and BC3 0x17 are)\n", PAGE_NAME, g_font_fmt);
     }
     free(gfd), free(tex);
 }
@@ -445,8 +398,8 @@ static void load_sheets(void) {
     FILE *f = path ? fopen(path, "rb") : NULL;
     if (f) load_font(f), fclose(f);
     g_ready = found ? 1 : -1;
-    LOG("[prompts] %d button glyph pictures read (sheets' versions: languages, arcs), %d letters of the festa font for keys' names"
-        " (%d px, %s)\n", found, g_nletters, g_font_px, g_font_fmt == 0x17 ? "BC3" : g_font_fmt == 7 ? "RGBA8" : "not read");
+    LOG("[prompts] %d button glyph pictures read (sheets' versions: languages, arcs), %d letters of the festa font for keys' names\n",
+        found, g_nletters);
 }
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 
@@ -455,6 +408,19 @@ static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 // was last written for that version (cur), else its memory went to something else (a quest's, after the quest) and it
 // is forgotten, not written.
 void prompts_texture_seen(uint32_t addr, const uint8_t *mem, uint64_t size) {
+    // A recycled texture address must lose its identity before a HUD draw can consult it.
+    for (int i = 0; i < NSHEETS; i++) {
+        Sheet *s = &sheets[i];
+        for (int k = 0; k < s->ncopies; k++) {
+            if (s->copies[k].addr != addr) continue;
+            int v = s->copies[k].v;
+            uint64_t bytes = (uint64_t)s->w * s->h;
+            if (size == bytes && (!memcmp(mem, s->var[v], bytes) ||
+                (s->cur[v] && !memcmp(mem, s->cur[v], bytes)))) continue;
+            memmove(s->copies + k, s->copies + k + 1, sizeof s->copies[0] * (size_t)(s->ncopies - k - 1));
+            s->ncopies--, k--;
+        }
+    }
     bool any = false;
     for (int i = 0; i < NSHEETS && !any; i++)
         for (uint64_t k = 1; k <= 4 && !any; k *= 2) any = (uint64_t)sheets[i].w * sheets[i].h * k * k == size;
@@ -484,6 +450,35 @@ void prompts_texture_seen(uint32_t addr, const uint8_t *mem, uint64_t size) {
         }
     }
 }
+
+// cGUIObjTexture and cGUIObjText supply texel UVs; the current native Art masks identify the slot, not its visible row.
+int prompts_hunter_art_slot(uint32_t addr, float u0, float v0, float u1, float v1) {
+    for (int sheet = 0; sheet < 2; sheet++) {  // button_festa and HD_custom_pnl2, identified by complete contents
+        Sheet *s = &sheets[sheet];
+        bool known = false;
+        for (int k = 0; k < s->ncopies; k++) known |= s->copies[k].addr == addr;
+        float lo = sheet == 0 ? 23.0f : 24.0f, hi = sheet == 0 ? 24.0f : 40.0f;
+        if (!known || !(u1 - u0 >= lo && u1 - u0 <= hi && v1 - v0 >= lo && v1 - v0 <= hi)) continue;
+        float u = (u0 + u1) * 0.5f, v = (v0 + v1) * 0.5f;
+        for (int i = 0; i < s->ncells; i++) {
+            const Cell *c = &s->cells[i];
+            if (c->btn2 >= 0 || u < c->x || u > c->x + c->w || v < c->y || v > c->y + c->h) continue;
+            // The panel ink box has one texel of padding; either draw path can inset UVs by half a texel.
+            if (u0 <= c->x + 1 && v0 <= c->y + 1 && u1 >= c->x + c->w - 1 && v1 >= c->y + c->h - 1) {
+                uint64_t marker = 1ull << c->btn;
+                if (c->btn == BTN_UP) marker |= 1ull << 21;
+                if (c->btn == BTN_RIGHT) marker |= 1ull << 22;
+                if (c->btn == BTN_DOWN) marker |= 1ull << 23;
+                unsigned slots = 0;
+                for (int slot = 0; slot < 3; slot++)
+                    if (weapon_art_buttons(slot) & marker) slots |= 1u << slot;
+                // Every R+A+B glyph belongs to slot 0; a shared modifier such as ZL identifies no one slot.
+                return slots == 1 ? 0 : slots == 2 ? 1 : slots == 4 ? 2 : -1;
+            }
+        }
+    }
+    return -1;
+}
 // Data for version v into its copies
 static void write_copies(Sheet *s, int v, const uint8_t *data) {
     uint64_t bytes = vbytes(s, v);
@@ -512,54 +507,8 @@ static void melody_toggle(Cpu *c) {
     g_pause_menu = c->r[0];
     fnhook_call_original(c, FN_MELODY_TOGGLE);
 }
-// The Hunter Arts' panel on the HUD: a row per Art (0x84cfc0 its update, r0 the row, +0x88 the Art 0..2) shows that
-// Art's buttons by the Control Type (options +0x446c, 0..3) and the swaps (+0x446e R / ZR roles, +0x446f D-pad and
-// right stick): "ZL + X", "R + A + B", "ZL", a right stick or a D-pad direction. The row keeps the three bytes it was
-// laid out for (+0xd4..d6) and, when they change, plays the GUI sequence for its [type][Art] from one of four tables
-// (by the swaps; 0x183dfc8...), `bl 0x76e538` at 0x84d2a0 (row, its object +0xd0, sequence). Type 0 unswapped has a
-// picture each, D-pad up / right / down: 0xf42ad + the Art, in all four tables.
-// With the Arts on keys of their own (actions.c HunterArtKeys) shown for the keyboard, each row plays that D-pad
-// sequence whatever the type, and those three cells of the HUD's sheet carry the Arts' keys (prompts_frame): one key a
-// row. A row is laid out again when that changes (its +0xd4 made stale).
-#define FN_ART_ROW      0x84cfc0u
-#define FN_ROW_SEQ      0x76e538u
-#define ART_ROW_SEQ_LR  0x84d2a4u  // (the return address of the row's layout call)
-#define ROW_ART         0x88u
-#define ROW_TYPE_SEEN   0xd4u
-#define SEQ_DPAD        0xf42adu
-static volatile bool g_art_rows;  // the rows show the Arts' keys (prompts_frame, render thread; read on the game thread)
-static struct { uint32_t row; bool keys; } g_rows[8];  // (game thread) each row seen and how it was laid out last
-static int g_nrows;
-static int row_slot(uint32_t row) {
-    for (int i = 0; i < g_nrows; i++)
-        if (g_rows[i].row == row) return i;
-    return -1;
-}
-static void art_row(Cpu *c) {
-    uint32_t row = c->r[0];
-    int i = row_slot(row);
-    if (row && (i < 0 || g_rows[i].keys != g_art_rows)) ST8(row + ROW_TYPE_SEEN, 0xff);  // (no type: laid out again)
-    fnhook_call_next(c, FN_ART_ROW);
-}
-static void row_seq(Cpu *c) {
-    if (c->r[14] == ART_ROW_SEQ_LR) {
-        uint32_t row = c->r[0], art = LD32(row + ROW_ART);
-        bool keys = g_art_rows && art < 3;
-        if (keys) c->r[2] = SEQ_DPAD + art;
-        int i = row_slot(row);
-        if (i < 0) {  // (the HUD makes its rows anew for each hunt: the oldest one seen goes)
-            if (g_nrows < 8) i = g_nrows++;
-            else memmove(g_rows, g_rows + 1, sizeof g_rows[0] * 7), i = 7;
-            g_rows[i].row = row;
-        }
-        g_rows[i].keys = keys;
-    }
-    fnhook_call_next(c, FN_ROW_SEQ);
-}
 void prompts_init(void) {
     if (!fnhook_get(FN_MELODY_TOGGLE)) fnhook_set(FN_MELODY_TOGGLE, hle_register("prompts:melody_toggle", melody_toggle));
-    fnhook_set_outer(FN_ART_ROW, hle_register("prompts:art_row", art_row));
-    fnhook_set_outer(FN_ROW_SEQ, hle_register("prompts:row_seq", row_seq));
 }
 static bool melody_shown(void) {
     uint32_t pm = g_pause_menu;
@@ -642,18 +591,6 @@ static int key_label(int code, uint32_t out[3]) {
         if (*s != ' ') out[n++] = (uint32_t)(*s >= 'a' && *s <= 'z' ? *s - 32 : (uint8_t)*s);
     return n;
 }
-// The chat key's cap: the key's name on the player's layout (ChatKey's "/" is "-" on a Spanish or German keyboard,
-// "!" on a French one: issue #399), when it is one letter the font has; else its name as the other caps have it
-static int layout_label(int code, uint32_t out[3]) {
-    const char *n = code > 0 && code < SDL_SCANCODE_COUNT
-                        ? SDL_GetKeyName(SDL_GetKeyFromScancode((SDL_Scancode)code, SDL_KMOD_NONE, false)) : NULL;
-    uint32_t u = n ? (uint8_t)n[0] : 0;
-    if (u > ' ' && u < 0x80 && !n[1]) {
-        if (u >= 'a' && u <= 'z') u -= 32;
-        if (letter(u)) return out[0] = u, 1;
-    }
-    return key_label(code, out);
-}
 
 // The label's letters, scaled down into the cap's face (ink at most FACE_W x FACE_H, centred on it), dark
 #define FACE_X0 4.0f
@@ -694,7 +631,8 @@ static bool lay_out(const uint32_t *text, int n, bool stacked, int box[4], float
     *scale = fw / iw < fh / ih ? fw / iw : fh / ih;
     return true;
 }
-static void put_label(uint8_t *tile, const uint32_t *text, int n) {
+static void put_label_box(uint8_t *tile, const uint32_t *text, int n, uint8_t ink, float fx0, float fx1,
+                          float fy0, float fy1, float maxs) {
     // side by side, or for two symbols one above the other where that draws them bigger (two arrows across)
     int box[4];
     float s;
@@ -707,9 +645,9 @@ static void put_label(uint8_t *tile, const uint32_t *text, int n) {
     }
     int x0 = box[0], x1 = box[2], y0 = box[1], y1 = box[3];
     float iw = (float)(x1 - x0 + 1), ih = (float)(y1 - y0 + 1);
-    float fw = FACE_X1 - FACE_X0, fh = FACE_Y1 - FACE_Y0;
-    if (s > 0.62f) s = 0.62f;  // (one letter: not taller than the cap's face wants)
-    float ow = iw * s, oh = ih * s, ox = FACE_X0 + (fw - ow) / 2, oy = FACE_Y0 + (fh - oh) / 2;
+    float fw = fx1 - fx0, fh = fy1 - fy0;
+    if (s > maxs) s = maxs;
+    float ow = iw * s, oh = ih * s, ox = fx0 + (fw - ow) / 2, oy = fy0 + (fh - oh) / 2;
     for (int py = 0; py < CELL; py++)
         for (int px = 0; px < CELL; px++) {
             // the strip's area this pixel covers: its ink, averaged
@@ -728,10 +666,117 @@ static void put_label(uint8_t *tile, const uint32_t *text, int n) {
             if (a <= 0) continue;
             if (a > 1) a = 1;
             uint8_t *d = tile + (py * CELL + px) * 4;
-            for (int k = 0; k < 3; k++) d[k] = (uint8_t)((float)d[k] * (1 - a) + 32.0f * a);  // (the ink: near black)
+            for (int k = 0; k < 3; k++) d[k] = (uint8_t)((float)d[k] * (1 - a) + (float)ink * a);
             if (d[3] < 255) d[3] = (uint8_t)((float)d[3] + (255.0f - (float)d[3]) * a);
         }
 }
+// ------------------------------------------------------------------ controller prompt skins and key caps
+// High contrast: a white filled button (circle or capsule) with the black letter / PlayStation shape / key name.
+// The game's cells are 24 x 24 with transparency around the button.
+static void paint_px(uint8_t *d, float a, uint8_t r, uint8_t g, uint8_t b) {
+    if (a <= 0) return;
+    if (a > 1) a = 1;
+    float da = d[3] / 255.0f, oa = a + da * (1 - a);
+    if (oa <= 0) return;
+    d[0] = (uint8_t)((r * a + d[0] * da * (1 - a)) / oa);
+    d[1] = (uint8_t)((g * a + d[1] * da * (1 - a)) / oa);
+    d[2] = (uint8_t)((b * a + d[2] * da * (1 - a)) / oa);
+    d[3] = (uint8_t)(oa * 255 + .5f);
+}
+static void disc_tile(uint8_t *tile, float cx, float cy, float radius) {
+    for (int py = 0; py < CELL; py++)
+        for (int px = 0; px < CELL; px++) {
+            int hit = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++) {
+                    float x = px + (sx + .5f) / 4, y = py + (sy + .5f) / 4;
+                    hit += (x - cx) * (x - cx) + (y - cy) * (y - cy) <= radius * radius;
+                }
+            if (hit) paint_px(tile + (py * CELL + px) * 4, hit / 16.0f, 255, 255, 255);
+        }
+}
+static void round_tile(uint8_t *tile, float x0, float y0, float x1, float y1, float radius) {
+    float cx = (x0 + x1) * .5f, cy = (y0 + y1) * .5f;
+    float hx = (x1 - x0) * .5f - radius, hy = (y1 - y0) * .5f - radius;
+    for (int py = 0; py < CELL; py++)
+        for (int px = 0; px < CELL; px++) {
+            int hit = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++) {
+                    float x = px + (sx + .5f) / 4, y = py + (sy + .5f) / 4;
+                    float qx = fabsf(x - cx) - hx, qy = fabsf(y - cy) - hy;
+                    float dist = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - radius;
+                    hit += dist <= 0;
+                }
+            if (hit) paint_px(tile + (py * CELL + px) * 4, hit / 16.0f, 255, 255, 255);
+        }
+}
+static float seg_dist(float x, float y, float ax, float ay, float bx, float by) {
+    float dx = bx - ax, dy = by - ay, n = dx * dx + dy * dy;
+    float t = n > 0 ? ((x - ax) * dx + (y - ay) * dy) / n : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    float px = ax + dx * t - x, py = ay + dy * t - y;
+    return sqrtf(px * px + py * py);
+}
+static float ps_shape(int shape, float x, float y) {
+    const float cx = CELL * .5f, cy = CELL * .5f;
+    if (shape == 0)  // cross
+        return fminf(seg_dist(x, y, cx - 6.4f, cy - 6.4f, cx + 6.4f, cy + 6.4f),
+                     seg_dist(x, y, cx - 6.4f, cy + 6.4f, cx + 6.4f, cy - 6.4f)) <= 1.5f;
+    if (shape == 1) return fabsf(hypotf(x - cx, y - cy) - 6.5f) <= 1.35f;  // circle
+    if (shape == 2)  // triangle
+        return fminf(seg_dist(x, y, cx, 4.8f, 5.8f, 18.3f),
+                     fminf(seg_dist(x, y, 5.8f, 18.3f, 18.3f, 18.3f), seg_dist(x, y, 18.3f, 18.3f, cx, 4.8f))) <= 1.35f;
+    return fminf(fabsf(fabsf(x - cx) - 6.3f), fabsf(fabsf(y - cy) - 6.3f)) <= 1.25f &&
+           fabsf(x - cx) <= 7.4f && fabsf(y - cy) <= 7.4f;  // square
+}
+static void shape_tile(uint8_t *tile, int shape) {
+    for (int py = 0; py < CELL; py++)
+        for (int px = 0; px < CELL; px++) {
+            int hit = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++)
+                    hit += ps_shape(shape, px + (sx + .5f) / 4, py + (sy + .5f) / 4) != 0;
+            if (hit) paint_px(tile + (py * CELL + px) * 4, hit / 16.0f, 0, 0, 0);
+        }
+}
+static bool text_in(uint8_t *tile, const char *text, float x0, float x1, float y0, float y1, float maxs) {
+    if (g_nletters <= 0) return false;  // (the game's font not read: keep its glyph)
+    uint32_t t[3];
+    int n = 0;
+    for (const char *p = text; *p && n < 3; p++) t[n++] = (uint8_t)*p;
+    put_label_box(tile, t, n, 0, x0, x1, y0, y1, maxs);  // black ink on the white button
+    return true;
+}
+static void keycap_tile(uint8_t *tile, const uint32_t *text, int n) {
+    memcpy(tile, prompt_icons[PROMPT_KEYCAP], CELL * CELL * 4);  // the light key cap, black name
+    put_label_box(tile, text, n, 32, FACE_X0, FACE_X1, FACE_Y0, FACE_Y1, .62f);
+}
+static bool draw_pad_tile(uint8_t *tile, const Cell *c, int skin) {
+    if (!skin || c->btn2 >= 0) return false;
+    int b = c->btn;
+    if (b == BTN_A || b == BTN_B || b == BTN_X || b == BTN_Y) {
+        memset(tile, 0, CELL * CELL * 4);
+        disc_tile(tile, CELL * .5f, CELL * .5f, 10.2f);
+        if (skin == 2) {  // PlayStation: circle east, cross south, triangle north, square west
+            shape_tile(tile, b == BTN_A ? 1 : b == BTN_B ? 0 : b == BTN_X ? 2 : 3);
+            return true;
+        }
+        bool labels = config_live_face_buttons() == FACE_LABEL;
+        char letter = labels ? (char)("ABXY"[b == BTN_A ? 0 : b == BTN_B ? 1 : b == BTN_X ? 2 : b == BTN_Y ? 3 : 0])
+                             : (char)("BAYX"[b == BTN_A ? 0 : b == BTN_B ? 1 : b == BTN_X ? 2 : b == BTN_Y ? 3 : 0]);
+        char text[2] = {letter, 0};
+        return text_in(tile, text, 5.5f, 18.5f, 4.5f, 19.5f, .75f);
+    }
+    const char *label = NULL;
+    if (skin == 1) label = b == BTN_L ? "LB" : b == BTN_R ? "RB" : b == BTN_ZL ? "LT" : b == BTN_ZR ? "RT" : NULL;
+    else label = b == BTN_L ? "L1" : b == BTN_R ? "R1" : b == BTN_ZL ? "L2" : b == BTN_ZR ? "R2" : NULL;
+    if (!label) return false;
+    memset(tile, 0, CELL * CELL * 4);
+    round_tile(tile, 1.0f, 5.5f, 23.0f, 18.5f, 4.0f);
+    return text_in(tile, label, 2.5f, 21.5f, 6.5f, 17.5f, .55f);
+}
+
 // ------------------------------------------------------------------ drawing a cell
 // A cell's picture, 24 x 24: false where the game's glyph stays (no input, or none that can be drawn)
 static bool draw_tile(uint8_t *tile, const Cell *c, int code, int code2) {
@@ -742,18 +787,16 @@ static bool draw_tile(uint8_t *tile, const Cell *c, int code, int code2) {
         int na = k == SRC_KEY ? key_label(code, a) : 0, nb = k2 == SRC_KEY ? key_label(code2, b) : 0;
         if (na != 1 || nb != 1) return false;
         uint32_t t[2] = {a[0], b[0]};
-        memcpy(tile, prompt_icons[PROMPT_KEYCAP], CELL * CELL * 4);
-        put_label(tile, t, 2);
+        keycap_tile(tile, t, 2);
         return true;
     }
     int icon = k == SRC_LMB ? PROMPT_LMB : k == SRC_RMB ? PROMPT_RMB : k == SRC_MMB ? PROMPT_MMB
              : k == SRC_WHEEL_UP ? PROMPT_WHEEL_UP : k == SRC_WHEEL_DOWN ? PROMPT_WHEEL_DOWN : -1;
     if (icon >= 0) return memcpy(tile, prompt_icons[icon], CELL * CELL * 4), true;
     uint32_t t[3];
-    int n = c->btn == CHAT_CELL ? layout_label(code, t) : key_label(code, t);
+    int n = key_label(code, t);
     if (!n) return false;
-    memcpy(tile, prompt_icons[PROMPT_KEYCAP], CELL * CELL * 4);
-    put_label(tile, t, n);
+    keycap_tile(tile, t, n);
     return true;
 }
 // The tile into a cell's box of a sheet's texels (sw a row): the box cleared, the tile fitted into its square (the
@@ -804,36 +847,34 @@ static void put_tile(int sw, uint8_t *rgba, const Cell *c, const uint8_t *tile) 
 // ------------------------------------------------------------------ each frame
 void prompts_frame(void) {
     if (g_ready <= 0) return;
-    static int shown[16 + 4];
+    static int shown[16];
     static bool shown_kbm, any_shown;
+    static int shown_skin = -1;
     static int shown_view = -1;
+#ifdef __ANDROID__
+    bool kbm = false;  // (touch/controller: there is no keyboard prompt set on a phone)
+#else
     bool kbm = config_live_kbm_prompts() && host_input_last_device() == 1;
-    int want[16 + 4], view = -1;  // (each Switch button's input now; 0: the game's glyph; then the three Arts' keys,
-    memset(want, 0, sizeof want);  // and the chat key's prompt's, whatever the device: CHAT_CELL)
-    int chat_key = chat_key_prompt();
-    want[CHAT_CELL] = chat_key > 0 ? chat_key : 0;
+#endif
+    int skin = config_live_prompt_icons();  // 0 Switch (the game's), 1 Xbox, 2 PlayStation
+    bool pad_skin = skin != 0;
+    bool redraw = kbm || pad_skin;
+    int want[16], view = -1;  // (each Switch button's input now; 0: the game's glyph)
+    memset(want, 0, sizeof want);
     if (kbm) {
         ActProfile p;
         act_get_profile(&p);
         view = view_now();
         for (int b = 0; b < 16; b++) want[b] = input_for(&p, view, b);
-        if (act_art_keys())  // (the Arts' own keys: the HUD's Art panel shows them, by its D-pad cells: art_row)
-            for (int n = 0; n < 3; n++) {
-                const ActBinding *b = act_effective(&p, 1, ACT_ART1 + n, 0, NULL);
-                if (!b) b = act_default_binding(ACT_ART1 + n, 1);
-                want[16 + n] = b && b->n ? b->alt[0].code[0] : 0;
-            }
     }
-    bool art_hud = kbm && (want[16] || want[17] || want[18]);
-    g_art_rows = art_hud;
     if (view != shown_view && kbm) {
         static int logged_views;
         if (logged_views++ < 200)
             LOG("[prompts] context: %s\n", view == ACT_VIEW_MB1 ? "hunt" : view == ACT_VIEW_TOWN ? "town" : "menus");
         shown_view = view;
     }
-    bool changed = !any_shown || kbm != shown_kbm || memcmp(want, shown, sizeof want);
-    memcpy(shown, want, sizeof want), shown_kbm = kbm, any_shown = true;
+    bool changed = !any_shown || kbm != shown_kbm || skin != shown_skin || memcmp(want, shown, sizeof want);
+    memcpy(shown, want, sizeof want), shown_kbm = kbm, shown_skin = skin, any_shown = true;
     const char *dump = getenv("MHGU_PROMPTS_DUMP");  // (tests: each sheet's texels as drawn, <prefix><n>.raw)
     for (int i = 0; i < NSHEETS; i++) {
         Sheet *s = &sheets[i];
@@ -843,7 +884,7 @@ void prompts_frame(void) {
             bool has = false;
             for (int k = 0; k < s->ncopies && !has; k++) has = s->copies[k].v == v;
             if (!has) continue;
-            if (!kbm && !want[CHAT_CELL]) { write_copies(s, v, s->var[v]); continue; }
+            if (!redraw) { write_copies(s, v, s->var[v]); continue; }
             uint64_t bytes = vbytes(s, v);
             int sw = vw(s, v), sh = vh(s, v), k = s->vk[v];
             if (s->cap < bytes) continue;
@@ -852,10 +893,9 @@ void prompts_frame(void) {
             for (int c = 0; c < s->ncells; c++) {
                 const Cell *cell = &s->cells[c];
                 uint8_t tile[CELL * CELL * 4];
-                int key = want[cell->btn];
-                if (art_hud && s->cells == panel_cells)  // (the Art panel's three rows, by its D-pad cells)
-                    key = cell->btn == BTN_UP ? want[16] : cell->btn == BTN_RIGHT ? want[17] : cell->btn == BTN_DOWN ? want[18] : key;
-                if (!draw_tile(tile, cell, key, cell->btn2 >= 0 ? want[cell->btn2] : 0)) continue;
+                bool drawn_ok = kbm ? draw_tile(tile, cell, want[cell->btn], cell->btn2 >= 0 ? want[cell->btn2] : 0)
+                                    : draw_pad_tile(tile, cell, skin);
+                if (!drawn_ok) continue;
                 // (the cell's box at this version's scale, and the blocks it touches)
                 Cell box = {cell->x * k, cell->y * k, cell->w * k, cell->h * k, cell->btn, cell->btn2};
                 int bx0 = box.x / 4, by0 = box.y / 4, bx1 = (box.x + box.w - 1) / 4, by1 = (box.y + box.h - 1) / 4;
@@ -883,7 +923,8 @@ void prompts_frame(void) {
             }
             static int logged;
             if (logged++ < 32)
-                LOG("[prompts] %s (%s): %d of %d button glyphs drawn for keyboard and mouse\n", s->file, s->from[v], drawn, s->ncells);
+                LOG("[prompts] %s (%s): %d of %d button glyphs drawn for %s\n", s->file, s->from[v], drawn, s->ncells,
+                    kbm ? "keyboard and mouse" : skin == 1 ? "Xbox" : "PlayStation");
         }
     }
 }

@@ -54,7 +54,7 @@ N=$(grep -c "error:" "$OUT/errors.log" 2>/dev/null)
 if [ "${N:-0}" -gt 0 ]; then echo "runtime C errors ($N):"; grep "error:" "$OUT/errors.log" | head -25; exit 1; fi
 echo "runtime C ok"
 echo "[2/6] runtime C++..."
-for f in runtime/overlay.cpp runtime/settings_panel.cpp runtime/binding_view.cpp runtime/forge_imgui.cpp runtime/perfstats.cpp runtime/nvn/vulkan/vma.cpp; do
+for f in runtime/touch.cpp runtime/cloud_ui.cpp runtime/overlay.cpp runtime/settings_panel.cpp runtime/binding_view.cpp runtime/forge_imgui.cpp runtime/perfstats.cpp runtime/nvn/vulkan/vma.cpp; do
   [ -f "$f" ] || continue
   o="$O/cxx_$(echo "$f" | sed "s|/|_|g;s|.cpp$|.o|")"
   if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi

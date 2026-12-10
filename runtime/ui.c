@@ -2,20 +2,33 @@
 // before the guest starts so the renderer can attach to it from the game's graphics thread.
 //   MHGU_HIDDEN=1     no visible window (test runs; controls then come only from MHGU_INPUT)
 // Display mode, size and the 3D resolution come from the settings (runtime/config.c, mhgurecomp.ini).
+#include <limits.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <SDL3/SDL.h>
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 
 #include "config.h"
 #include "app_actions.h"
+#include "haptics.h"
 #include "overlay.h"
-#include "hle/chat.h"
 #include "mods.h"
+#include "perfstats.h"
 #include "kernel.h"
 #include "rt.h"
+#include "save_layout.h"
+#include "save_import.h"
 #ifdef MHGU_DUAL_SCREEN
 #include "nvn/vulkan/second_display.h"
 #endif
+#include "touch.h"
+#include "voice.h"
+#include "hle/input.h"
 
 void ldn_log_state(void);  // (net/net.h)
 
@@ -24,15 +37,15 @@ static char **launch_argv;
 static SDL_AtomicInt requested_action, action_failed;
 void ui_capture_launch_args(int argc, char **argv) { launch_argc = argc; launch_argv = argv; }
 void ui_request_action(bool restart) { SDL_SetAtomicInt(&requested_action, restart ? 2 : 1); }
-void ui_request_exit_menu(void) { SDL_SetAtomicInt(&requested_action, 12); }  // (B on the title screen's Main Menu)
+// (B on the title screen's Main Menu. 12 is Android's files folder, so it has a number of its own)
+void ui_request_exit_menu(void) { SDL_SetAtomicInt(&requested_action, 14); }
+#ifndef __ANDROID__
 void ui_request_import(int what) { SDL_SetAtomicInt(&requested_action, 2 + what); }
-static SDL_AtomicInt away;
-bool ui_window_away(void) { return SDL_GetAtomicInt(&away) != 0; }
-#ifdef __ANDROID__
-bool android_import(int what, bool running);  // (runtime/platform/android.c)
-int android_take_picked(char *out, size_t size);
-void android_config_loaded(void);
+void ui_request_save_import_pc(void) { SDL_SetAtomicInt(&requested_action, 18); }
+bool ui_request_touch_icon(void) { return false; }
+int ui_take_touch_icon(char hash[65]) { if (hash) hash[0] = 0; return 0; }
 #endif
+bool ui_action_failed(void) { return SDL_SetAtomicInt(&action_failed, 0) != 0; }
 #ifndef __ANDROID__
 // PC: the system's folder picker (SDL_ShowOpenFolderDialog), for request 4. SDL may call back on another thread.
 static char picked_path[1100];
@@ -44,18 +57,134 @@ static void folder_picked(void *what, const char *const *list, int filter) {
     SDL_strlcpy(picked_path, list[0], sizeof picked_path);
     SDL_SetAtomicInt(&picked_ready, (int)(intptr_t)what);
 }
-#endif
 int ui_take_picked_folder(char *out, size_t size) {
-#ifdef __ANDROID__
-    return android_take_picked(out, size);
-#else
     int what = SDL_SetAtomicInt(&picked_ready, 0);
     if (what) SDL_strlcpy(out, picked_path, size);
     return what;
-#endif
 }
-bool ui_action_failed(void) { return SDL_SetAtomicInt(&action_failed, 0) != 0; }
+#endif
+#ifdef __ANDROID__
+static pthread_mutex_t touch_icon_lock = PTHREAD_MUTEX_INITIALIZER;
+static SDL_AtomicInt touch_icon_requested;
+static bool touch_icon_waiting;
+static int touch_icon_status;
+static char touch_icon_hash[65];
+
+bool ui_request_touch_icon(void) {
+    pthread_mutex_lock(&touch_icon_lock);
+    bool ready = !touch_icon_waiting;
+    if (ready) {
+        touch_icon_waiting = true;
+        touch_icon_status = 0;
+        touch_icon_hash[0] = 0;
+        SDL_SetAtomicInt(&touch_icon_requested, 1);
+    }
+    pthread_mutex_unlock(&touch_icon_lock);
+    return ready;
+}
+
+int ui_take_touch_icon(char hash[65]) {
+    pthread_mutex_lock(&touch_icon_lock);
+    int status = touch_icon_status;
+    if (hash) SDL_strlcpy(hash, status == 1 ? touch_icon_hash : "", 65);
+    if (status) touch_icon_waiting = false, touch_icon_status = 0;
+    pthread_mutex_unlock(&touch_icon_lock);
+    return status;
+}
+
+static void touch_icon_result(int status, const char *hash) {
+    if (status != -1 && status != -2) {
+        bool valid = status == 1 && hash && strlen(hash) == 64;
+        for (int i = 0; valid && i < 64; ++i)
+            valid = (hash[i] >= '0' && hash[i] <= '9') || (hash[i] >= 'a' && hash[i] <= 'f');
+        if (!valid) status = -2;
+    }
+    pthread_mutex_lock(&touch_icon_lock);
+    if (touch_icon_waiting && !touch_icon_status) {
+        if (status == 1) SDL_strlcpy(touch_icon_hash, hash, sizeof touch_icon_hash);
+        touch_icon_status = status;
+    }
+    pthread_mutex_unlock(&touch_icon_lock);
+}
+
+JNIEXPORT void JNICALL Java_com_mhgu_relink_GameActivity_nativeTouchIconResult(
+        JNIEnv *env, jclass cls, jint status, jstring hash) {
+    (void)cls;
+    const char *text = hash ? (*env)->GetStringUTFChars(env, hash, NULL) : NULL;
+    touch_icon_result(status, text);
+    if (text) (*env)->ReleaseStringUTFChars(env, hash, text);
+}
+
+void ui_request_licenses(void) { SDL_SetAtomicInt(&requested_action, 3); }
+void ui_request_changelog(void) { SDL_SetAtomicInt(&requested_action, 15); }
+void ui_request_check_updates(void) { SDL_SetAtomicInt(&requested_action, 16); }
+void ui_request_game_folder(void) { SDL_SetAtomicInt(&requested_action, 4); }
+void ui_request_save_import(void) { SDL_SetAtomicInt(&requested_action, 5); }
+void ui_request_share_log(void) { SDL_SetAtomicInt(&requested_action, 6); }
+void ui_request_save_export(void) { SDL_SetAtomicInt(&requested_action, 7); }
+void ui_request_cloud(void) { SDL_SetAtomicInt(&requested_action, 17); }
+void ui_request_gpu_driver(void) { SDL_SetAtomicInt(&requested_action, 8); }
+void ui_request_import(int kind) { SDL_SetAtomicInt(&requested_action, 9 + kind); }  // (0 cheats, 1 a mod, 2 DLC, 3 the files folder, 4 the app's folder again)
+static bool activity_call_language(const char *method) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    if (!act) return false;
+    jclass cls = (*env)->GetObjectClass(env, act);
+    jmethodID m = cls ? (*env)->GetStaticMethodID(env, cls, method, "(I)V") : NULL;
+    if (m) (*env)->CallStaticVoidMethod(env, cls, m, (jint)config_language());
+    bool ok = m != NULL && !(*env)->ExceptionCheck(env);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+    return ok;
+}
+// GameActivity's own void methods (no language argument).
+static bool activity_call_void(const char *method) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    if (!act) return false;
+    jclass cls = (*env)->GetObjectClass(env, act);
+    jmethodID m = cls ? (*env)->GetStaticMethodID(env, cls, method, "()V") : NULL;
+    if (m) (*env)->CallStaticVoidMethod(env, cls, m);
+    bool ok = m != NULL && !(*env)->ExceptionCheck(env);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+    return ok;
+}
+#endif
+#ifdef __ANDROID__
+static void frame_cap_to_activity(float fps) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    if (!act) return;
+    jclass cls = (*env)->GetObjectClass(env, act);
+    jmethodID m = cls ? (*env)->GetStaticMethodID(env, cls, "setFrameCap", "(F)V") : NULL;
+    if (m) (*env)->CallStaticVoidMethod(env, cls, m, (jfloat)fps);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+}
+#endif
 static bool restart_application(void) {
+#ifdef __ANDROID__
+    // No process of our own here: GameActivity.restartApp() starts PhoenixActivity (process ":phoenix"), which waits
+    // for this one to leave (the caller's exit(0): the atexit pipeline-cache save) and launches the app again. (The
+    // activity's own class, not FindClass: the app's classes are not in a native thread's class loader.)
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    if (!act) { LOG("[ui] restart failed: no activity (%s)\n", SDL_GetError()); return false; }
+    jclass cls = (*env)->GetObjectClass(env, act);
+    jmethodID m = cls ? (*env)->GetStaticMethodID(env, cls, "restartApp", "()V") : NULL;
+    if (m) (*env)->CallStaticVoidMethod(env, cls, m);
+    bool ok = m && !(*env)->ExceptionCheck(env);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+    LOG(ok ? "[ui] restart: PhoenixActivity relaunches the app once this process has left\n"
+           : "[ui] restart failed: GameActivity.restartApp() (see logcat)\n");
+    return ok;
+#else
     char exe[4096], wait[80];
     if (!plat_exe_path(exe, sizeof exe)) return false;
     const char **args = calloc((size_t)launch_argc + 3, sizeof *args);
@@ -79,6 +208,7 @@ static bool restart_application(void) {
         SDL_GetProcessProperties(child), SDL_PROP_PROCESS_PID_NUMBER, 0), plat_process_id());
     SDL_DestroyProcess(child);
     return true;
+#endif
 }
 
 volatile uint64_t g_present_count;
@@ -107,13 +237,10 @@ static void fit_desktop(SDL_DisplayID d, int *w, int *h) {
     *w = fw, *h = fh;
 }
 
-// Where the window was when the game last closed, so it opens there again, on that monitor (issue #425): window.txt
-// beside mhgurecomp.ini, "x y maximized w h resolution-w resolution-h full mode", x and y the desktop position of the
-// window's inside (SDL's), w and h its size, full whether it was closed full screen (Mode's: load_place). Only the windowed place is kept: full screen and maximized keep the place they
-// leave to, and follow the window to another monitor (Win+Shift+arrow) by moving it to the middle of that one, so full
-// screen opens on the monitor it was last on too. The size dragged to is kept while Resolution is the one it was kept
-// with (a new Resolution in the settings wins). Written a second after the window stops moving and when the game closes. Not on
-// Android (one screen) nor Wayland (a program can't place its windows there), nor with MHGU_HIDDEN.
+// Where the window was when the game last closed, so it opens there again, on that monitor: window.txt beside
+// mhgurecomp.ini, "x y maximized w h resolution-w resolution-h full mode". Written a second after the window stops
+// moving and when the game closes. Not on Android (one screen) nor Wayland (a program can't place its windows
+// there), nor with MHGU_HIDDEN / MHGU_WINDOW (tests).
 #ifndef __ANDROID__
 #define PLACE_FILE "window.txt"
 static int win_x = SDL_WINDOWPOS_UNDEFINED, win_y;
@@ -131,10 +258,6 @@ static void save_place(void) {
     fclose(f);
 }
 
-// (and whether the game closed full screen or in a window - F11, Alt+Enter - so it starts that way, while Mode is still
-// the one it was kept with: a new Mode in the settings wins). The file is written again in every session, so the Mode
-// and Resolution in it are always the last ones the game ran with: a Mode set back later does not find an old state.
-// Not with MHGU_WINDOW (a test run's window, which must not take the player's place nor leave its own).
 static void load_place(void) {
     win_full = g_config.display_mode != DISPLAY_WINDOWED;
     if (getenv("MHGU_HIDDEN") || getenv("MHGU_WINDOW") || !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland")) return;
@@ -165,10 +288,8 @@ static SDL_DisplayID place_display(void) {
     return d;
 }
 
-// The kept place, as it was: a window the player left hanging off an edge stays so (Windows allows it). Only moved
-// when its title bar would be out of reach on monitor d's free area (the taskbar's side excepted): less than 16
-// pixels of it below the top, or less than 128 of its width on the monitor. (The title bar's height is not known
-// before the window exists, so not "all of it below the top": a window at the very top came back a pixel lower.)
+// The kept place, as it was: a window the player left hanging off an edge stays so. Only moved when its title bar would
+// be out of reach on monitor d's free area: less than 16 pixels below the top, or less than 128 of its width on it.
 static void keep_on(SDL_DisplayID d) {
     SDL_Rect u;
     if (!SDL_GetDisplayUsableBounds(d, &u)) return;
@@ -202,8 +323,7 @@ static void track_place(const SDL_Event *e) {
 #endif
 
 // Full screen as the settings say (exclusive: the monitor mode closest to Resolution; else borderless desktop), or
-// windowed. The cursor only shows in a window, or over a menu or the chat box (they show it only as they open, so it
-// stays shown when full screen comes while one is open: F11, Alt+Enter).
+// windowed. The cursor only shows in a window.
 static void set_fullscreen(bool on) {
     bool was = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
 #ifndef __ANDROID__
@@ -238,9 +358,7 @@ static void set_fullscreen(bool on) {
         fit_desktop(d, &win_w, &win_h);
         SDL_SetWindowSize(window, win_w, win_h);
 #ifndef __ANDROID__
-        // (back where it was windowed, when that was on this monitor. Not checked against the monitor's free area: just
-        // out of an exclusive mode, Windows still gives that mode's, 1440x1920 for a 1440x3440 monitor, which would
-        // move the window. The place was on the desktop when it was kept.)
+        // (back where it was windowed, when that was on this monitor)
         SDL_Rect r = {win_x, win_y, win_w, win_h};
         if (place_kept && !place_gone && d && win_x != SDL_WINDOWPOS_UNDEFINED && SDL_GetDisplayForRect(&r) == d)
             SDL_SetWindowPosition(window, win_x, win_y);
@@ -248,13 +366,43 @@ static void set_fullscreen(bool on) {
 #endif
             SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(d), SDL_WINDOWPOS_CENTERED_DISPLAY(d));
     }
-    if (on && !overlay_menu_open() && !chat_active() && !host_input_mouse_free()) SDL_HideCursor(); else SDL_ShowCursor();
+    if (on) SDL_HideCursor(); else SDL_ShowCursor();
 }
 
-// The window's icon. Windows takes it from the exe (extras/icon/mhgurecomp.rc) and Android from the launcher icon, so only
-// Linux sets one: extras/icon/mhgurecomp-128.png, built into the program (the path is relative to the repo, where make runs).
+#ifdef __ANDROID__
+// The activity's lifecycle, as it happens (an event watch: these must be acted on before the call returns): the
+// renderer draws nothing while the window is gone and makes its surface again after (nvn/vulkan/device.c); with
+// [Application] PauseInBackground the game stops meanwhile too (runtime/hle/vi.c).
+extern volatile int g_android_window_state;
+void vi_set_paused(bool on);
+extern bool ldn_net_up(void);
+static bool android_lifecycle(void *ud, SDL_Event *e) {
+    (void)ud;
+    switch (e->type) {
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        __atomic_store_n(&g_android_window_state, 1, __ATOMIC_RELEASE);
+        // (SDL's main thread now blocks until the app is back: the buttons and sticks it gave the game would stay held,
+        // and the fingers' ups will not come)
+        input_set(0, 0, 0, 0, 0);
+        touch_background();
+        haptics_stop();  // (a rumble playing would run out its last pulse)
+        if (config_live_pause_background() && !ldn_net_up()) vi_set_paused(true);
+        break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        __atomic_store_n(&g_android_window_state, 2, __ATOMIC_RELEASE);
+        vi_set_paused(false);  // (after the state: the renderer's first frame back makes the surface again)
+        break;
+    default: break;
+    }
+    return true;
+}
+#endif
+
+// The window's icon. Windows takes it from the exe (extras/icon/mhgu-relink.rc) and Android from the launcher icon, so only
+// Linux sets one: extras/icon/mhgu-relink-128.png, built into the program (the path is relative to the repo, where make runs).
 #if !defined(_WIN32) && !defined(__ANDROID__)
-__asm__(".pushsection .rodata\n.globl mhgu_icon_png\nmhgu_icon_png:\n.incbin \"extras/icon/mhgurecomp-128.png\"\n"
+__asm__(".pushsection .rodata\n.globl mhgu_icon_png\nmhgu_icon_png:\n.incbin \"extras/icon/mhgu-relink-128.png\"\n"
         ".globl mhgu_icon_png_end\nmhgu_icon_png_end:\n.popsection");
 extern const unsigned char mhgu_icon_png[], mhgu_icon_png_end[];
 #include <limits.h>
@@ -265,9 +413,9 @@ extern const unsigned char mhgu_icon_png[], mhgu_icon_png_end[];
 #include "platform.h"
 
 // A Linux executable can't carry an icon for the file manager, so the desktop finds the game through a launcher:
-// $XDG_DATA_HOME/applications/mhgurecomp.desktop (~/.local/share/applications) and the icon beside it in
-// icons/hicolor/128x128/apps/mhgurecomp.png, and a copy as "MHGU Recomp.desktop" in the game's folder. Written at each
-// start when missing or out of date (the folder moved), so the app menu starts this copy: mhgurecomp-updater when it is
+// $XDG_DATA_HOME/applications/mhgu-relink.desktop (~/.local/share/applications) and the icon beside it in
+// icons/hicolor/128x128/apps/mhgu-relink.png, and a copy as "MHGU Relink.desktop" in the game's folder. Written at each
+// start when missing or out of date (the folder moved), so the app menu starts this copy: mhgu-relink-updater when it is
 // beside the game (it starts the game, and with Updates = Off only that), else the game. A launcher without the
 // X-MHGURecomp line is the player's own and left alone. The windows' app id is the launcher's name (SDL: the
 // executable's name; the updater sets it), so the taskbar shows the icon too.
@@ -306,10 +454,10 @@ static void install_launcher(void) {
     else return;
     char *slash = strrchr(exe, '/');
     char run[PATH_MAX + 32];
-    snprintf(run, sizeof run, "%.*s/mhgurecomp-updater", (int)(slash - exe), exe);
+    snprintf(run, sizeof run, "%.*s/mhgu-relink-updater", (int)(slash - exe), exe);
     if (access(run, X_OK) != 0) snprintf(run, sizeof run, "%s", exe);
 
-    snprintf(path, sizeof path, "%s/applications/mhgurecomp.desktop", data);
+    snprintf(path, sizeof path, "%s/applications/mhgu-relink.desktop", data);
     FILE *f = fopen(path, "rb");
     if (f) {
         char old[8192];
@@ -320,7 +468,7 @@ static void install_launcher(void) {
     }
     snprintf(dir, sizeof dir, "%s/icons/hicolor/128x128/apps", data);
     mkdirs(dir);
-    snprintf(path, sizeof path, "%s/mhgurecomp.png", dir);
+    snprintf(path, sizeof path, "%s/mhgu-relink.png", dir);
     if (!write_if_changed(path, mhgu_icon_png, (size_t)(mhgu_icon_png_end - mhgu_icon_png))) {
         LOG("[ui] no app menu launcher: can't write %s\n", path);
         return;
@@ -329,18 +477,18 @@ static void install_launcher(void) {
     // and a copy dragged to Plasma's desktop showed a "?")
     char entry[4 * PATH_MAX + 512];
     int n = snprintf(entry, sizeof entry,
-                     "[Desktop Entry]\nType=Application\nName=MHGU Recomp\nComment=Monster Hunter Generations Ultimate, "
+                     "[Desktop Entry]\nType=Application\nName=MHGU Relink\nComment=Monster Hunter Generations Ultimate, "
                      "recompiled\nExec=\"%s\"\nPath=%.*s\nIcon=%s\nTerminal=false\nCategories=Game;\n"
-                     "StartupWMClass=mhgurecomp\nX-MHGURecomp=true\n",
+                     "StartupWMClass=mhgu-relink\nX-MHGURecomp=true\n",
                      run, (int)(slash - exe), exe, path);
     if (n <= 0 || (size_t)n >= sizeof entry) return;
     snprintf(dir, sizeof dir, "%s/applications", data);
     mkdirs(dir);
-    snprintf(path, sizeof path, "%s/mhgurecomp.desktop", dir);
+    snprintf(path, sizeof path, "%s/mhgu-relink.desktop", dir);
     if (!write_if_changed(path, entry, (size_t)n)) LOG("[ui] no app menu launcher: can't write %s\n", path);
     // The same launcher beside the game, so the folder has something to click with the icon (file managers start an
     // executable .desktop file; a read-only folder just goes without)
-    snprintf(path, sizeof path, "%.*s/MHGU Recomp.desktop", (int)(slash - exe), exe);
+    snprintf(path, sizeof path, "%.*s/MHGU Relink.desktop", (int)(slash - exe), exe);
     if (write_if_changed(path, entry, (size_t)n)) chmod(path, 0755);
 }
 
@@ -357,29 +505,15 @@ static void set_window_icon(void) {}
 
 void ui_init(void) {
 #ifdef __ANDROID__
-    // SDL's poll sentinel makes SDL_WaitEventTimeout spin on Android: every pump pushes one, and pushing an event queues
-    // a WAKE lifecycle event that releases the next wait at once, so the wait never blocks (this thread sat at 100% of a
-    // core, with no syscalls). Without the sentinel it blocks until an event arrives or the timeout is up.
     SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
-    // Steam Input on a Wayland desktop. SDL 3.4 opens a Wayland window when the compositor has fifo-v1 (KDE Plasma 6),
-    // but Steam tells whether the game is in front from X11 focus and can't see a Wayland window: it keeps its Desktop
-    // layout and the virtual pad it made for the game sends nothing (reported on CachyOS and SteamOS desktop mode).
-    // Started by Steam with an X server there (XWayland): X11 first, Wayland if X11 fails. Not inside gamescope (Game
-    // Mode works as it is), and not when the player chose a driver (SDL_VIDEO_DRIVER=wayland keeps Wayland).
-    bool steam_x11 = (getenv("SteamGameId") || getenv("SteamAppId") ||
-                      getenv("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD")) &&
-                     getenv("WAYLAND_DISPLAY") && getenv("DISPLAY") && !getenv("GAMESCOPE_WAYLAND_DISPLAY") &&
-                     !getenv("SDL_VIDEO_DRIVER");
-    if (steam_x11) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
+#ifdef __ANDROID__
+    // Touches are not mouse clicks here (a click is X / A and the mouse turns the camera: host_input.c), and the
+    // window is the screen, in landscape.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO)) FATAL("SDL_Init: %s\n", SDL_GetError());
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (steam_x11)
-        LOG("[ui] started by Steam on a Wayland desktop: X11 first, so Steam Input sees the window in front "
-            "(SDL_VIDEO_DRIVER=wayland for Wayland)\n");
-#endif
     int sdl = SDL_GetVersion();
 #ifdef MHGU_SDL_BUNDLED
     extern char g_sdl_choice[];  // (runtime/platform/linux_sdl.c)
@@ -390,15 +524,15 @@ void ui_init(void) {
         SDL_GetCurrentVideoDriver());
 #endif
     config_load();
-    { extern int g_interp_jit; g_interp_jit = g_config.jit; }  // ([Performance] JIT, read at the first interpreted call)
+    bool custom_save = false;
 #ifdef __ANDROID__
-    if (g_config.save_dir[0]) g_save_dir = g_config.save_dir;  // ([Android] SaveFolder: MHGU_SAVE_DIR still wins, fs.c)
-    android_config_loaded();
+    if (g_config.save_dir[0]) g_save_dir = g_config.save_dir, custom_save = true;  // ([Android] SaveFolder: MHGU_SAVE_DIR still wins, fs.c)
 #else
     if (g_config.save_location[0]) {  // ([Application] SaveLocation: MHGU_SAVE_DIR still wins, fs.c)
         static char save[1100];
         if (plat_use_folder(g_config.save_location, save, sizeof save)) {
             g_save_dir = save;
+            custom_save = true;
             LOG("[ui] save folder (SaveLocation): %s\n", save);
         } else
             LOG("[ui] SaveLocation \"%s\" can't be used (made or opened): the save stays in %s\n", g_config.save_location,
@@ -414,16 +548,14 @@ void ui_init(void) {
                 g_config.backup_location);
     }
 #endif
+    save_layout_init(g_save_dir, custom_save);
+    save_layout_apply_cloud();
+    save_import_apply();
     // Initial background input policy. SDL documents this hint as changeable at runtime.
     // Subsequent saved changes are consumed by the host thread in ui_run().
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, g_config.background_input ? "1" : "0");
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) FATAL("SDL_InitSubSystem: %s\n", SDL_GetError());
     win_w = g_config.width, win_h = g_config.height;
-#ifdef __ANDROID__
-    // (a resizable window may turn any way on Android, whatever the manifest says: landscape only. The window
-    // fills the screen there, so the settings' size does not apply.)
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
-#endif
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifndef MHGU_NULL_BACKEND
     flags |= SDL_WINDOW_VULKAN;
@@ -460,21 +592,32 @@ void ui_init(void) {
     // (no place kept yet: where the system put it, so a window maximized or resized without being moved is kept too)
     if (place_kept && win_x == SDL_WINDOWPOS_UNDEFINED) SDL_GetWindowPosition(window, &win_x, &win_y);
 #endif
-    // (NULL but on X11: a controller unplugged mid-request must not close the game, platform/linux.c)
-    plat_x11_display(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL));
-    set_window_icon();
 #ifdef __ANDROID__
     if (g_config.display_mode != DISPLAY_WINDOWED) set_fullscreen(true);
 #else
-    // (Mode, or how the game was closed: windowed after F11 from full screen, or full screen after F11 from Windowed -
-    // borderless then, as F11 does)
+    // (Mode, or how the game was closed: windowed after F11 from full screen, or full screen after F11 from Windowed)
     if (win_full) set_fullscreen(true);
+#endif
+#ifdef __ANDROID__
+    SDL_AddEventWatch(android_lifecycle, NULL);
+#else
+    set_window_icon();
 #endif
 }
 
 // Alt+Enter: windowed <-> the full-screen mode of the settings (Windowed in the settings: borderless).
 void ui_toggle_fullscreen(void) {
     set_fullscreen(!(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
+}
+
+// The window is going away (Android: the activity is in the background): nothing is drawn meanwhile.
+bool ui_window_away(void) {
+#ifdef __ANDROID__
+    extern volatile int g_android_window_state;  // (nvn/vulkan/device.c: 1 in the background, 2 back)
+    return __atomic_load_n(&g_android_window_state, __ATOMIC_ACQUIRE) == 1;
+#else
+    return false;
+#endif
 }
 
 int ui_run(void) {
@@ -486,7 +629,15 @@ int ui_run(void) {
             background = wanted_background;
         }
         SDL_Event e;
+#ifdef __ANDROID__
+        // (SDL's WaitEventTimeout spins on Android - a whole core in its joystick polling and timed mutex waits, measured
+        // on a Galaxy S25: the events are taken as they are, then a 3 ms sleep)
+        bool got = SDL_PollEvent(&e);
+        if (!got) SDL_Delay(3), got = SDL_PollEvent(&e);
+        if (got) {
+#else
         if (SDL_WaitEventTimeout(&e, 4)) {
+#endif
             do {
 #ifdef MHGU_DUAL_SCREEN
                 if (second_display_event(&e)) continue;  // (the bottom screen window's own: never the game's)
@@ -512,7 +663,7 @@ int ui_run(void) {
         if (place_dirty && SDL_GetTicks() - place_dirty >= 1000) save_place();
 #endif
         int action = SDL_SetAtomicInt(&requested_action, 0);
-        if (action == 12) {  // (the title screen's B: the same question as closing the window)
+        if (action == 14) {  // (the title screen's B: the same question as closing the window)
             if (!config_confirm_exit() && !overlay_settings_dirty()) {
                 LOG("exit from the title screen\n");
                 rt_exit(EXIT_NORMAL);
@@ -520,31 +671,46 @@ int ui_run(void) {
             overlay_request_close();
         }
         if (action == 1) rt_exit(EXIT_NORMAL);
+#ifdef __ANDROID__
+        if (SDL_SetAtomicInt(&touch_icon_requested, 0) && !activity_call_language("chooseTouchIcon"))
+            touch_icon_result(-2, NULL);
+        if (action == 3) activity_call_language("showLicenses");
+        if (action == 15) activity_call_language("showChangelog");
+        if (action == 16) {
+            if (!activity_call_void("checkUpdates"))
+                LOG("[ui] checkUpdates: GameActivity.checkUpdates() not found\n");
+        }
+        if (action == 4) activity_call_language("showGameFolder");
+        if (action == 5) activity_call_language("showSaveImport");
+        if (action == 6) activity_call_language("showShareLog");
+        if (action == 7) activity_call_language("showSaveExport");
+        if (action == 17) activity_call_language("showCloud");
+        if (action == 8) activity_call_language("showDrivers");
+        if (action == 9) activity_call_language("importCheats");
+        if (action == 10) activity_call_language("importMod");
+        if (action == 11) activity_call_language("importDlc");
+        if (action == 12) activity_call_language("chooseFilesFolder");
+        if (action == 13) activity_call_language("useAppFilesFolder");
+        static float screen_for = -1;  // (the screen's refresh rate follows the FPS limit: GameActivity.setFrameCap)
+        float fps_now = config_live_fps();
+        if (fps_now != screen_for) screen_for = fps_now, frame_cap_to_activity(fps_now);
+#endif
+#ifndef __ANDROID__
+        if (action == 18) save_import_choose();
+        if (action == 6)  // (request 4: the save's folder. SDL wants its dialogs started on this thread)
+            SDL_ShowOpenFolderDialog(folder_picked, (void *)(intptr_t)4, window,
+                                     g_config.save_location[0] ? g_config.save_location : NULL, false);
+#endif
         if (action == 2) {
             if (restart_application()) rt_exit(EXIT_RESTART);
             SDL_SetAtomicInt(&action_failed, 1);
         }
-#ifdef __ANDROID__
-        // (on this thread: SDL's own, which Java made. The app closes after an import: the game has the old files open)
-        if (action >= 3 && action <= 11) {
-            SDL_SetAtomicInt(&away, 1);  // (the picker takes the window's surface away: the renderer draws nothing)
-            // (after 1 and 2 the app closes, the game has the old files open; the others leave it running)
-            // (and after 8 / 9, the files folder changed: the game has the old one's files open)
-            if (android_import(action - 2, true) && (action <= 4 || action >= 10)) { LOG("[ui] imported: closing\n"); rt_exit(EXIT_NORMAL); }
-            SDL_SetAtomicInt(&away, 0);
-        }
-#else
-        if (action == 6)  // (request 4: the save's folder. SDL wants its dialogs started on this thread)
-            SDL_ShowOpenFolderDialog(folder_picked, (void *)(intptr_t)4, window,
-                                     g_config.save_location[0] ? g_config.save_location : NULL, false);
-        if (action == 13)  // (request 11: the save backups' folder)
-            SDL_ShowOpenFolderDialog(folder_picked, (void *)(intptr_t)11, window,
-                                     g_config.backup_location[0] ? g_config.backup_location : NULL, false);
-#endif
         host_input_update();
+        voice_tick();  // (voice chat: opened or closed with the network and the mode, the microphone and the speakers)
         cheats_frame();
 #ifdef MHGU_DUAL_SCREEN
         second_display_tick();  // ([Dual Screen]: the bottom screen's window on PC, the Presentation asked for on Android)
 #endif
+        perfstats_poll();  // ([Performance] ShowStats: the phone's temperature, every 2 s at most)
     }
 }

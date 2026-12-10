@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
@@ -17,23 +18,32 @@
 #endif
 
 static Config saved, startup;
+static SDL_AtomicInt live_touch_floating;
+static SDL_AtomicInt live_simple_touch_enabled[SIMPLE_TOUCH_MODES];
+static SDL_AtomicInt live_simple_touch_delay[SIMPLE_TOUCH_MODES] = {{30}, {30}, {30}, {30}};
+static SDL_AtomicInt live_simple_touch_distance[SIMPLE_TOUCH_MODES] = {{2}, {2}, {2}, {2}};
+static SDL_AtomicInt live_touch_combo_simultaneous = {1};
+static SDL_AtomicInt grass_switch = {1};
 static bool have_saved, runtime_ready, runtime_fsr;
-static SDL_AtomicInt window_focused = {1};
-// [Display]
-static SDL_AtomicInt live_fov;
-// [Anti-aliasing]
-static SDL_AtomicInt live_msaa = {1};
-static SDL_AtomicInt live_fxaa = {1};
-static SDL_AtomicInt live_fxaa_mode;
-// [Upscaler]
-static SDL_AtomicInt live_fsr_sharpness;
-static SDL_AtomicInt live_fsr_reactive;
-// [Graphics]
-static SDL_AtomicInt live_draw = {0x3f800000};
-static SDL_AtomicInt live_smooth;
+static SDL_AtomicInt volume = {100}, confirm_exit = {1}, language = {0}, mute_in_background, window_focused = {1}, show_fps, menu_chord = {1}, title_back_exit = {1}, show_battery;
+static SDL_AtomicInt voice_mode, voice_noise, voice_mic = {100}, voice_level = {70};  // [Voice] (runtime/voice.c)
+static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, live_fxaa = {1}, live_msaa = {1},
+                     live_vsync = {1}, live_face, live_menu_confirm, live_background = {1}, live_combo, live_chat_key, live_pause_key = {SDL_SCANCODE_PAUSE},
+                     live_fxaa_mode, live_smooth, live_discord, live_discord_hunter, live_share_urgent, live_share_deviant, live_binds[BINDS][BIND_KEYS],
+                     live_touch, live_touch_profile, live_touch_hud, live_touch_auto_r, live_touch_show[TB_COUNT],
+                     live_touch_combo[TOUCH_LAYOUT_PROFILES][TOUCH_COMBOS], live_touch_combo_pad[TOUCH_LAYOUT_PROFILES][TOUCH_COMBOS],
+                     live_touch_cam, live_touch_opacity, live_lock_on = {1}, live_persistent_lock_on,
+                     live_touch_vibration = {1}, live_phone_rumble = {1}, live_show_stats, live_pause_bg = {1},
+                     live_shadows = {1}, live_bloom = {1}, live_reverb = {1}, live_hud_size = {100}, live_effects = {1}, live_upscale_filter = {0},
+                     live_fsr_sharpness, live_fsr_reactive, live_village, live_ldn_port, live_sync_zako, live_ldn_direct, live_bonus,
+                     live_friend_requests = {1}, live_friend_online_notices, live_friend_hub_notices,
+                     audio_output, live_hold_send = {1};
+static SDL_SpinLock audio_device_lock;
+static char audio_device[sizeof saved.audio_device];
+// [Save Backups]
+static SDL_AtomicInt live_backups;
+static SDL_AtomicInt live_kerning, live_bold;
 static SDL_AtomicInt live_aniso = {1};
-static SDL_AtomicInt live_kerning;
-static SDL_AtomicInt live_bold;
 // [HDR]
 static SDL_AtomicInt live_hdr, live_hdr_format, live_hdr_gamma = {HDR_GAMMA_22}, live_hdr_tonemap = {HDR_TONEMAP_RENODRT};
 #ifdef __ANDROID__
@@ -45,62 +55,13 @@ static SDL_AtomicInt live_hdr_peak = {0x447a0000}, live_hdr_game = {0x434b0000},
 static SDL_AtomicInt live_hdr_exposure = {0x3f266666}, live_hdr_flare = {0}, live_hdr_bloom = {0x42c80000};  // 0.65, 0, 100
 static SDL_AtomicInt live_hdr_highlights = {0x42700000}, live_hdr_shadows = {0x42480000}, live_hdr_contrast = {0x42480000};  // 60, 50, 50
 static SDL_AtomicInt live_hdr_saturation = {0x42480000}, live_hdr_highlight_saturation = {0x42a40000};  // 50, 82
-// [Performance]
-static SDL_AtomicInt show_fps;
-static SDL_AtomicInt show_battery;
-static SDL_AtomicInt show_temperature;
-static SDL_AtomicInt live_fps;
-static SDL_AtomicInt live_vsync = {1};
 // [Controls]
-static SDL_AtomicInt live_face;
-static SDL_AtomicInt live_stick_deadzone[2] = {{39}, {39}};
-static SDL_SpinLock live_controller_lock;  // [Controls] Controller (runtime/host_input.c)
-static char live_controller[sizeof saved.controller] = "Auto";
-static int live_controller_gen;
-static SDL_AtomicInt live_kbm_prompts;
-static SDL_AtomicInt live_menu_confirm;
-static SDL_AtomicInt live_background = {1};
-static SDL_AtomicInt live_combo;
-static SDL_AtomicInt live_chat_key;
-static SDL_AtomicInt live_pause_key = {SDL_SCANCODE_PAUSE};
-static SDL_AtomicInt live_forge_key = {SDL_SCANCODE_INSERT};
-static SDL_AtomicInt menu_chord = {1};
-static SDL_AtomicInt title_back_exit = {1};
+static SDL_AtomicInt live_kbm_prompts, live_prompt_icons;
 // [Mouse]
-static SDL_AtomicInt live_mouse, live_mouse_y, live_mouse_invert, live_mouse_smooth, live_mouse_capture;
-static SDL_AtomicInt live_menu_mouse = {1}, live_mouse_input = {1};
-// [Keybinds]
-static SDL_AtomicInt live_binds[BINDS][BIND_KEYS];
+static SDL_AtomicInt live_mouse_y, live_mouse_invert, live_mouse_smooth, live_mouse_capture, live_menu_mouse = {1},
+                    live_mouse_input = {1};
 // [Multiplayer]
-static SDL_AtomicInt live_ldn_port;
-static SDL_AtomicInt live_sync_zako;
 static SDL_AtomicInt live_lagcomp;
-static SDL_AtomicInt live_ldn_direct;
-static SDL_AtomicInt live_friend_requests;
-static SDL_AtomicInt live_friend_online_notices;
-static SDL_AtomicInt live_friend_hub_notices;
-static SDL_AtomicInt live_share_urgent;
-static SDL_AtomicInt live_share_deviant;
-// [Monster HP, Village Quests]
-static SDL_AtomicInt live_village;
-// [Quest Rewards]
-static SDL_AtomicInt live_hold_send = {1};
-// [Discord]
-static SDL_AtomicInt live_discord;
-static SDL_AtomicInt live_discord_hunter;
-// [Bonus Content]
-static SDL_AtomicInt live_bonus;
-// [Save Backups]
-static SDL_AtomicInt live_backups;
-// [Audio]
-static SDL_AtomicInt volume = {100};
-static SDL_AtomicInt mute_in_background;
-static SDL_AtomicInt audio_output;
-static SDL_SpinLock audio_device_lock;
-static char audio_device[sizeof saved.audio_device];
-// [Application]
-static SDL_AtomicInt confirm_exit = {1};
-static SDL_AtomicInt language = {0};
 static void set_float(SDL_AtomicInt *slot, float value) {
     int bits; _Static_assert(sizeof bits == sizeof value, "32-bit float settings");
     memcpy(&bits, &value, sizeof bits); SDL_SetAtomicInt(slot, bits);
@@ -112,6 +73,9 @@ static SDL_SpinLock live_ldn_lock;  // [Multiplayer] Server / Key / Join: read b
 static char live_ldn_server[sizeof saved.ldn_server], live_ldn_key[sizeof saved.ldn_key], live_ldn_join[sizeof saved.ldn_join];
 static SDL_SpinLock live_hp_lock;  // [Monster HP], HubHP: read when a large monster's HP is set (runtime/hle/hpscale.c)
 static HpScale live_hp;
+static Config live_crossplay;  // protected by live_ldn_lock
+static SDL_SpinLock live_touch_name_lock;
+static char live_touch_combo_name[TOUCH_COMBOS][TOUCH_COMBO_NAME_MAX];
 // A save updates changed hot fields only. Saving the volume must not silently
 // remove an unchanged FOV/FPS override supplied by the development environment.
 static void publish_live(const Config *c, bool all) {
@@ -129,15 +93,8 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->msaa != saved.msaa) SDL_SetAtomicInt(&live_msaa, c->msaa);
     if (all || c->vsync != saved.vsync) SDL_SetAtomicInt(&live_vsync, c->vsync);
     if (all || c->face_buttons != saved.face_buttons) SDL_SetAtomicInt(&live_face, c->face_buttons);
-    for (int i = 0; i < 2; i++)
-        if (all || c->stick_deadzone[i] != saved.stick_deadzone[i]) SDL_SetAtomicInt(&live_stick_deadzone[i], c->stick_deadzone[i]);
-    if (all || strcmp(c->controller, saved.controller)) {
-        SDL_LockSpinlock(&live_controller_lock);
-        SDL_strlcpy(live_controller, c->controller, sizeof live_controller);
-        live_controller_gen++;
-        SDL_UnlockSpinlock(&live_controller_lock);
-    }
     if (all || c->kbm_prompts != saved.kbm_prompts) SDL_SetAtomicInt(&live_kbm_prompts, c->kbm_prompts);
+    if (all || c->prompt_icons != saved.prompt_icons) SDL_SetAtomicInt(&live_prompt_icons, c->prompt_icons);
     if (all || c->menu_confirm != saved.menu_confirm) SDL_SetAtomicInt(&live_menu_confirm, c->menu_confirm);
     if (all || c->background_input != saved.background_input) SDL_SetAtomicInt(&live_background, c->background_input);
     if (all || c->combo_window != saved.combo_window) SDL_SetAtomicInt(&live_combo, c->combo_window);
@@ -145,8 +102,6 @@ static void publish_live(const Config *c, bool all) {
         SDL_SetAtomicInt(&live_chat_key, *c->chat_key ? (int)SDL_GetScancodeFromName(c->chat_key) : 0);
     if (all || strcmp(c->pause_key, saved.pause_key))
         SDL_SetAtomicInt(&live_pause_key, *c->pause_key ? (int)SDL_GetScancodeFromName(c->pause_key) : 0);
-    if (all || strcmp(c->forge_key, saved.forge_key))
-        SDL_SetAtomicInt(&live_forge_key, *c->forge_key ? (int)SDL_GetScancodeFromName(c->forge_key) : 0);
     if (all || c->fxaa_mode != saved.fxaa_mode) SDL_SetAtomicInt(&live_fxaa_mode, c->fxaa_mode);
     if (all || c->smooth_gradients != saved.smooth_gradients) SDL_SetAtomicInt(&live_smooth, c->smooth_gradients);
     if (all || c->aniso != saved.aniso) SDL_SetAtomicInt(&live_aniso, c->aniso);
@@ -172,6 +127,52 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->hdr_bloom != saved.hdr_bloom) set_float(&live_hdr_bloom, c->hdr_bloom);
     if (all || c->discord != saved.discord) SDL_SetAtomicInt(&live_discord, c->discord);
     if (all || c->discord_hunter != saved.discord_hunter) SDL_SetAtomicInt(&live_discord_hunter, c->discord_hunter);
+    if (all || c->touch_controls != saved.touch_controls) SDL_SetAtomicInt(&live_touch, c->touch_controls);
+    if (all || c->touch_hud != saved.touch_hud) SDL_SetAtomicInt(&live_touch_hud, c->touch_hud);
+    if (all || c->touch_auto_r != saved.touch_auto_r) SDL_SetAtomicInt(&live_touch_auto_r, c->touch_auto_r);
+    if (all || c->touch_floating != saved.touch_floating) SDL_SetAtomicInt(&live_touch_floating, c->touch_floating);
+    for (int i = 0; i < SIMPLE_TOUCH_MODES; i++) {
+        if (all || c->simple_touch_enabled[i] != saved.simple_touch_enabled[i])
+            SDL_SetAtomicInt(&live_simple_touch_enabled[i], c->simple_touch_enabled[i]);
+        if (all || c->simple_touch_delay[i] != saved.simple_touch_delay[i])
+            SDL_SetAtomicInt(&live_simple_touch_delay[i], c->simple_touch_delay[i]);
+        if (all || c->simple_touch_distance[i] != saved.simple_touch_distance[i])
+            SDL_SetAtomicInt(&live_simple_touch_distance[i], c->simple_touch_distance[i]);
+    }
+    if (all || c->touch_combo_simultaneous != saved.touch_combo_simultaneous)
+        SDL_SetAtomicInt(&live_touch_combo_simultaneous, c->touch_combo_simultaneous);
+    for (int i = 0; i < TB_COUNT; i++) SDL_SetAtomicInt(&live_touch_show[i], c->touch_show[i]);
+    for (int profile = 0; profile < TOUCH_LAYOUT_PROFILES; profile++)
+        for (int i = 0; i < TOUCH_COMBOS; i++) {
+            SDL_SetAtomicInt(&live_touch_combo[profile][i], (int)config_combo_mask(c->touch_weapon_combo[profile][i]));
+            SDL_SetAtomicInt(&live_touch_combo_pad[profile][i], c->touch_weapon_combo_pad[profile][i]);
+        }
+    SDL_LockSpinlock(&live_touch_name_lock);
+    for (int i = 0; i < TOUCH_COMBOS; i++) {
+        const char *name = c->touch_combo_name[i];
+        SDL_utf8strlcpy(live_touch_combo_name[i], name[strspn(name, " \t")] ? name : "", sizeof live_touch_combo_name[i]);
+    }
+    SDL_UnlockSpinlock(&live_touch_name_lock);
+    if (all || c->lock_on != saved.lock_on) SDL_SetAtomicInt(&live_lock_on, c->lock_on);
+    if (all || c->persistent_lock_on != saved.persistent_lock_on)
+        SDL_SetAtomicInt(&live_persistent_lock_on, c->persistent_lock_on);
+    if (all || c->touch_camera != saved.touch_camera) set_float(&live_touch_cam, c->touch_camera);
+    if (all || c->touch_opacity != saved.touch_opacity) set_float(&live_touch_opacity, c->touch_opacity);
+    if (all || c->touch_vibration != saved.touch_vibration) SDL_SetAtomicInt(&live_touch_vibration, c->touch_vibration);
+    if (all || c->phone_rumble != saved.phone_rumble) SDL_SetAtomicInt(&live_phone_rumble, c->phone_rumble);
+    if (all || c->show_stats != saved.show_stats) SDL_SetAtomicInt(&live_show_stats, c->show_stats);
+    if (all || c->pause_background != saved.pause_background) SDL_SetAtomicInt(&live_pause_bg, c->pause_background);
+    if (all || c->shadows != saved.shadows) SDL_SetAtomicInt(&live_shadows, c->shadows);
+    if (all || c->hud_size != saved.hud_size) SDL_SetAtomicInt(&live_hud_size, c->hud_size);
+    if (all || c->effects != saved.effects) SDL_SetAtomicInt(&live_effects, c->effects);
+    if (all || c->upscale_filter != saved.upscale_filter) SDL_SetAtomicInt(&live_upscale_filter, c->upscale_filter);
+    if (all || c->draw_grass != saved.draw_grass) SDL_SetAtomicInt(&grass_switch, c->draw_grass);
+    if (all || c->bloom != saved.bloom) SDL_SetAtomicInt(&live_bloom, c->bloom);
+    if (all || c->reverb != saved.reverb) SDL_SetAtomicInt(&live_reverb, c->reverb);
+    if (all || c->voice_mode != saved.voice_mode) SDL_SetAtomicInt(&voice_mode, c->voice_mode);
+    if (all || c->mic_volume != saved.mic_volume) SDL_SetAtomicInt(&voice_mic, c->mic_volume);
+    if (all || c->voice_volume != saved.voice_volume) SDL_SetAtomicInt(&voice_level, c->voice_volume);
+    if (all || c->noise_suppression != saved.noise_suppression) SDL_SetAtomicInt(&voice_noise, c->noise_suppression);
     if (all || c->share_urgent != saved.share_urgent) SDL_SetAtomicInt(&live_share_urgent, c->share_urgent);
     if (all || c->share_deviant != saved.share_deviant) SDL_SetAtomicInt(&live_share_deviant, c->share_deviant);
     if (all || c->fsr_sharpness != saved.fsr_sharpness) set_float(&live_fsr_sharpness, c->fsr_sharpness);
@@ -193,15 +194,27 @@ static void publish_live(const Config *c, bool all) {
         if (all || strcmp(c->ldn_join, saved.ldn_join)) memcpy(live_ldn_join, c->ldn_join, sizeof live_ldn_join);
         SDL_UnlockSpinlock(&live_ldn_lock);
     }
+    SDL_LockSpinlock(&live_ldn_lock);
+    if (all || strcmp(c->ryu_servers, saved.ryu_servers)) memcpy(live_crossplay.ryu_servers, c->ryu_servers, sizeof live_crossplay.ryu_servers);
+    if (all || c->ryu_host != saved.ryu_host) live_crossplay.ryu_host = c->ryu_host;
+    if (all || c->ryu_port != saved.ryu_port) live_crossplay.ryu_port = c->ryu_port;
+    if (all || strcmp(c->ryu_password, saved.ryu_password)) memcpy(live_crossplay.ryu_password, c->ryu_password, sizeof live_crossplay.ryu_password);
+    if (all || strcmp(c->room_server, saved.room_server)) memcpy(live_crossplay.room_server, c->room_server, sizeof live_crossplay.room_server);
+    if (all || c->room_host != saved.room_host) live_crossplay.room_host = c->room_host;
+    if (all || c->room_port != saved.room_port) live_crossplay.room_port = c->room_port;
+    if (all || strcmp(c->room_name, saved.room_name)) memcpy(live_crossplay.room_name, c->room_name, sizeof live_crossplay.room_name);
+    if (all || strcmp(c->room_password, saved.room_password)) memcpy(live_crossplay.room_password, c->room_password, sizeof live_crossplay.room_password);
+    SDL_UnlockSpinlock(&live_ldn_lock);
     if (all || c->ldn_port != saved.ldn_port) SDL_SetAtomicInt(&live_ldn_port, c->ldn_port);
-    if (all || c->sync_small_monsters != saved.sync_small_monsters) SDL_SetAtomicInt(&live_sync_zako, c->sync_small_monsters);
-    if (all || c->lag_compensation != saved.lag_compensation) SDL_SetAtomicInt(&live_lagcomp, c->lag_compensation);
     if (all || c->ldn_direct != saved.ldn_direct) SDL_SetAtomicInt(&live_ldn_direct, c->ldn_direct);
-    if (all || c->ldn_friend_requests != saved.ldn_friend_requests) SDL_SetAtomicInt(&live_friend_requests, c->ldn_friend_requests);
+    if (all || c->ldn_friend_requests != saved.ldn_friend_requests)
+        SDL_SetAtomicInt(&live_friend_requests, c->ldn_friend_requests);
     if (all || c->ldn_friend_online_notices != saved.ldn_friend_online_notices)
         SDL_SetAtomicInt(&live_friend_online_notices, c->ldn_friend_online_notices);
     if (all || c->ldn_friend_hub_notices != saved.ldn_friend_hub_notices)
         SDL_SetAtomicInt(&live_friend_hub_notices, c->ldn_friend_hub_notices);
+    if (all || c->sync_small_monsters != saved.sync_small_monsters) SDL_SetAtomicInt(&live_sync_zako, c->sync_small_monsters);
+    if (all || c->lag_compensation != saved.lag_compensation) SDL_SetAtomicInt(&live_lagcomp, c->lag_compensation);
     if (all || c->bonus_content != saved.bonus_content) SDL_SetAtomicInt(&live_bonus, c->bonus_content);
     if (all || c->save_backups != saved.save_backups || c->backups_on != saved.backups_on)
         SDL_SetAtomicInt(&live_backups, c->backups_on ? c->save_backups : 0);
@@ -221,10 +234,9 @@ void config_store_loaded(const Config *c) {
     SDL_SetAtomicInt(&menu_chord, c->menu_chord);
     SDL_SetAtomicInt(&title_back_exit, c->title_back_exit);
     SDL_SetAtomicInt(&show_battery, c->show_battery);
-    SDL_SetAtomicInt(&show_temperature, c->show_temperature);
 }
 void config_runtime_init(const Config *effective) {
-    startup = saved; runtime_ready = true; runtime_fsr = effective->fsr != 0;
+    startup = saved; runtime_ready = true; runtime_fsr = effective->fsr != 0 || effective->low_end;  // (no FXAA, no MSAA)
     publish_live(effective, true);
     const char *override = getenv("MHGU_FRAMERATE");
     if (override && *override) {
@@ -235,7 +247,6 @@ void config_runtime_init(const Config *effective) {
     }
 }
 float config_live_fps(void) { return get_float(&live_fps); }
-void config_set_live_hdr(int on) { SDL_SetAtomicInt(&live_hdr, on != 0); }  // (debug: the control file's "hdr")
 void config_set_live_fps(float f) { set_float(&live_fps, f < 30 ? 30 : f > 240 ? 240 : f); }  // (debug: the control file's "fps")
 float config_live_fov(void) { return get_float(&live_fov); }
 float config_live_mouse_sensitivity(void) { return get_float(&live_mouse); }
@@ -251,15 +262,8 @@ int config_live_msaa(void) { return runtime_fsr ? 1 : SDL_GetAtomicInt(&live_msa
 int config_live_vsync(void) { return SDL_GetAtomicInt(&live_vsync); }
 int config_live_menu_confirm(void) { return SDL_GetAtomicInt(&live_menu_confirm); }
 int config_live_face_buttons(void) { return SDL_GetAtomicInt(&live_face); }
-int config_live_stick_deadzone(int stick) { return SDL_GetAtomicInt(&live_stick_deadzone[stick != 0]); }
-int config_live_controller(char *buf, size_t size) {
-    SDL_LockSpinlock(&live_controller_lock);
-    SDL_strlcpy(buf, live_controller, size);
-    int gen = live_controller_gen;
-    SDL_UnlockSpinlock(&live_controller_lock);
-    return gen;
-}
 int config_live_kbm_prompts(void) { return SDL_GetAtomicInt(&live_kbm_prompts); }
+int config_live_prompt_icons(void) { return SDL_GetAtomicInt(&live_prompt_icons); }
 int config_live_background_input(void) { return SDL_GetAtomicInt(&live_background); }
 // [Dual Screen] (nvn/vulkan/second_display*.c): kept here so the settings menu needs nothing of the renderer
 static SDL_AtomicInt second_display_there, second_display_changed;
@@ -268,9 +272,12 @@ void config_set_second_display_available(int yes) { SDL_SetAtomicInt(&second_dis
 void config_second_display_request(void) { SDL_SetAtomicInt(&second_display_changed, 1); }
 int config_second_display_take_request(void) { return SDL_SetAtomicInt(&second_display_changed, 0); }
 int config_live_combo_window(void) { return SDL_GetAtomicInt(&live_combo); }
+/* The new base's overlay opens Forge's menu on this key; the portable build has no such binding (its menu
+   opens with the settings' chord), so report "unbound" and leave the chord in charge. */
+int config_live_forge_key(void) { return 0; }
+
 int config_live_chat_key(void) { return SDL_GetAtomicInt(&live_chat_key); }
 int config_live_pause_key(void) { return SDL_GetAtomicInt(&live_pause_key); }
-int config_live_forge_key(void) { return SDL_GetAtomicInt(&live_forge_key); }
 int config_live_fxaa_mode(void) { return SDL_GetAtomicInt(&live_fxaa_mode); }
 int config_live_smooth_gradients(void) { return SDL_GetAtomicInt(&live_smooth); }
 int config_live_aniso(void) { return SDL_GetAtomicInt(&live_aniso); }
@@ -329,6 +336,127 @@ int config_live_discord(void) { return SDL_GetAtomicInt(&live_discord); }
 int config_live_discord_hunter(void) { return SDL_GetAtomicInt(&live_discord_hunter); }
 int config_live_share_urgent(void) { return SDL_GetAtomicInt(&live_share_urgent); }
 int config_live_share_deviant(void) { return SDL_GetAtomicInt(&live_share_deviant); }
+int config_live_touch_controls(void) { return SDL_GetAtomicInt(&live_touch); }
+int config_live_touch_profile(void) { return SDL_GetAtomicInt(&live_touch_profile); }
+void config_set_touch_profile(int profile) {
+    if (profile >= 0 && profile < TOUCH_LAYOUT_PROFILES) SDL_SetAtomicInt(&live_touch_profile, profile);
+}
+int config_live_touch_hud(void) { return SDL_GetAtomicInt(&live_touch_hud); }
+int config_live_touch_auto_r(void) { return SDL_GetAtomicInt(&live_touch_auto_r); }
+int config_live_touch_floating(void) { return SDL_GetAtomicInt(&live_touch_floating); }
+int config_live_simple_touch_enabled(int mode) {
+    return mode >= 0 && mode < SIMPLE_TOUCH_MODES ? SDL_GetAtomicInt(&live_simple_touch_enabled[mode]) : 0;
+}
+int config_live_simple_touch_delay(int mode) {
+    return mode >= 0 && mode < SIMPLE_TOUCH_MODES ? SDL_GetAtomicInt(&live_simple_touch_delay[mode]) : 30;
+}
+int config_live_simple_touch_distance(int mode) {
+    return mode >= 0 && mode < SIMPLE_TOUCH_MODES ? SDL_GetAtomicInt(&live_simple_touch_distance[mode]) : 2;
+}
+int config_live_touch_combo_simultaneous(void) { return SDL_GetAtomicInt(&live_touch_combo_simultaneous); }
+int config_live_lock_on(void) { return SDL_GetAtomicInt(&live_lock_on); }
+int config_live_persistent_lock_on(void) { return SDL_GetAtomicInt(&live_persistent_lock_on); }
+int config_live_touch_show(int button) { return SDL_GetAtomicInt(&live_touch_show[button]); }
+void config_toggle_touch_dpad(void) {
+    int before;
+    do { before = SDL_GetAtomicInt(&live_touch_show[TB_DPAD]); }
+    while (!SDL_CompareAndSwapAtomicInt(&live_touch_show[TB_DPAD], before, !before));
+}
+/* Built-in combo defaults, per weapon. The combo buttons used to ship empty and hidden, which made
+   weapons with two-button inputs (Charge Blade's Charged Slash / Element Discharge = X+A) unplayable on
+   a phone without a trip through the settings. A slot with an entry shows its button automatically; the
+   player can still re-bind any slot in Settings -> Touch -> Combined buttons (re-binding wins over the
+   default; a slot whose default exists can be re-bound but not emptied back to "hidden"). */
+struct ComboDefault { int weapon; uint32_t mask[TOUCH_COMBOS]; };
+static const struct ComboDefault COMBO_DEFAULTS[] = {
+    // ChargeBlade: X+A 蓄力斩/属性解放斩, R+X 变形斩(斧), R+A 突进变形斩
+    {13, {5, 132, 129, 0, 0, 0}},
+    // SwitchAxe: X+A 属性解放突刺
+    {8, {5, 0, 0, 0, 0, 0}},
+    // Gunlance: X+A 全弹发射
+    {9, {5, 0, 0, 0, 0, 0}},
+    // SwordShield: X+A 旋回斩
+    {1, {5, 0, 0, 0, 0, 0}},
+};
+// The weapon each touch profile plays (touch.cpp's PROFILE_WEAPON; duplicated here to keep the
+// config layer free of the touch renderer).
+static const int PROFILE_WEAPONS[15] = {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+
+static uint32_t builtin_combo_default(int profile, int index) {
+    if (profile < 0 || profile >= 15 || index < 0 || index >= TOUCH_COMBOS) return 0;
+    const int weapon = PROFILE_WEAPONS[profile];
+    for (size_t k = 0; k < sizeof COMBO_DEFAULTS / sizeof COMBO_DEFAULTS[0]; k++)
+        if (COMBO_DEFAULTS[k].weapon == weapon) return COMBO_DEFAULTS[k].mask[index];
+    return 0;
+}
+
+uint32_t config_live_touch_combo(int profile, int index) {
+    if (profile < 0 || profile >= TOUCH_LAYOUT_PROFILES || index < 0 || index >= TOUCH_COMBOS) return 0;
+    const uint32_t configured = (uint32_t)SDL_GetAtomicInt(&live_touch_combo[profile][index]);
+    if (configured) return configured;
+    return builtin_combo_default(profile, index);   // an empty slot falls back to the built-in default
+}
+int config_live_touch_combo_pad(int profile, int index) {
+    if (profile < 0 || profile >= TOUCH_LAYOUT_PROFILES || index < 0 || index >= TOUCH_COMBOS) return PADB_NONE;
+    return SDL_GetAtomicInt(&live_touch_combo_pad[profile][index]);
+}
+void config_live_touch_combo_name(int index, char *out, size_t size) {
+    if (!out || !size) return;
+    out[0] = 0;
+    if (index < 0 || index >= TOUCH_COMBOS) return;
+    SDL_LockSpinlock(&live_touch_name_lock);
+    SDL_utf8strlcpy(out, live_touch_combo_name[index], size);
+    SDL_UnlockSpinlock(&live_touch_name_lock);
+}
+
+// The names of a combined button's parts, in BTN_* order (hle/input.h)
+static const char *const COMBO_NAMES[16] = {"A", "B", "X", "Y", "L3", "R3", "L", "R", "ZL", "ZR", "Plus", "Minus", "Left", "Up", "Right", "Down"};
+uint32_t config_combo_mask(const char *text) {
+    uint32_t mask = 0;
+    while (*text) {
+        const char *end = strchr(text, '+');
+        size_t n = end ? (size_t)(end - text) : strlen(text);
+        bool known = false;
+        for (int i = 0; i < 16; i++)
+            if (strlen(COMBO_NAMES[i]) == n && !strncmp(text, COMBO_NAMES[i], n)) mask |= 1u << i, known = true;
+        if (!known) return 0;
+        text += n + (end ? 1 : 0);
+    }
+    return mask;
+}
+void config_combo_text(uint32_t mask, char *out, size_t size) {
+    if (!out || !size) return;
+    size_t n = 0;
+    out[0] = 0;
+    for (int i = 0; i < 16; i++) {
+        if (!(mask >> i & 1)) continue;
+        size_t len = strlen(COMBO_NAMES[i]), extra = len + (n != 0);
+        if (extra >= size - n) break;
+        if (n) out[n++] = '+';
+        memcpy(out + n, COMBO_NAMES[i], len + 1);
+        n += len;
+    }
+}
+float config_live_touch_camera(void) { return get_float(&live_touch_cam); }
+float config_live_touch_opacity(void) { return get_float(&live_touch_opacity); }
+int config_live_touch_vibration(void) { return SDL_GetAtomicInt(&live_touch_vibration); }
+int config_live_phone_rumble(void) { return SDL_GetAtomicInt(&live_phone_rumble); }
+int config_live_show_stats(void) { return SDL_GetAtomicInt(&live_show_stats); }
+int config_live_pause_background(void) { return SDL_GetAtomicInt(&live_pause_bg); }
+int config_live_shadows(void) { return SDL_GetAtomicInt(&live_shadows); }
+int config_live_hud_size(void) { return SDL_GetAtomicInt(&live_hud_size); }
+int config_live_effects(void) { return SDL_GetAtomicInt(&live_effects); }
+int config_live_upscale_filter(void) { return SDL_GetAtomicInt(&live_upscale_filter); }
+int config_grass_draw(void) { return SDL_GetAtomicInt(&grass_switch); }
+int config_live_bloom(void) { return SDL_GetAtomicInt(&live_bloom); }
+int config_live_reverb(void) { return SDL_GetAtomicInt(&live_reverb); }
+// (config.c: a test run's MHGU_SHADOWS, MHGU_BLOOM, MHGU_FPS_LIMIT, after the file: live, not saved)
+void config_live_test(const Config *c) {
+    SDL_SetAtomicInt(&live_shadows, c->shadows);
+    SDL_SetAtomicInt(&grass_switch, c->draw_grass);
+    SDL_SetAtomicInt(&live_bloom, c->bloom);
+    set_float(&live_fps, (float)c->fps);
+}
 // [Keybinds] rows a mod set for now (mod_bind_set): its keys, over the settings' while set
 static SDL_AtomicInt mod_binds[BINDS][BIND_KEYS], mod_bind_set[BINDS];
 void config_mod_bind(int bind, const int keys[BIND_KEYS]) {
@@ -348,11 +476,24 @@ void config_live_ldn(char *server, size_t server_size, char *key, size_t key_siz
     if (key) SDL_strlcpy(key, live_ldn_key, key_size);
     SDL_UnlockSpinlock(&live_ldn_lock);
 }
+void config_live_crossplay(Config *out) {
+    SDL_LockSpinlock(&live_ldn_lock);
+    memcpy(out->ryu_servers, live_crossplay.ryu_servers, sizeof out->ryu_servers);
+    out->ryu_host = live_crossplay.ryu_host;
+    out->ryu_port = live_crossplay.ryu_port;
+    memcpy(out->ryu_password, live_crossplay.ryu_password, sizeof out->ryu_password);
+    memcpy(out->room_server, live_crossplay.room_server, sizeof out->room_server);
+    out->room_host = live_crossplay.room_host;
+    out->room_port = live_crossplay.room_port;
+    memcpy(out->room_name, live_crossplay.room_name, sizeof out->room_name);
+    memcpy(out->room_password, live_crossplay.room_password, sizeof out->room_password);
+    SDL_UnlockSpinlock(&live_ldn_lock);
+}
 int config_language(void) { return SDL_GetAtomicInt(&language); }
-Config config_editable(void) { return saved; }
-float config_audio_gain(void) {
-    if (SDL_GetAtomicInt(&mute_in_background) && !SDL_GetAtomicInt(&window_focused)) return 0.0f;
-    return SDL_GetAtomicInt(&volume) / 100.0f;
+Config config_editable(void) {
+    Config c = saved;
+    c.touch_show[TB_DPAD] = config_live_touch_show(TB_DPAD);
+    return c;
 }
 int config_audio_output(void) { return SDL_GetAtomicInt(&audio_output); }
 void config_audio_device(char *name, size_t size) {
@@ -360,12 +501,20 @@ void config_audio_device(char *name, size_t size) {
     SDL_strlcpy(name, audio_device, size);
     SDL_UnlockSpinlock(&audio_device_lock);
 }
+float config_audio_gain(void) {
+    if (SDL_GetAtomicInt(&mute_in_background) && !SDL_GetAtomicInt(&window_focused)) return 0.0f;
+    return SDL_GetAtomicInt(&volume) / 100.0f;
+}
+// [Voice]: MicVolume and VoiceVolume as gains; the other hunters' voices are doubled (MHXX's boost)
+int config_voice_mode(void) { return SDL_GetAtomicInt(&voice_mode); }
+float config_voice_mic_gain(void) { return SDL_GetAtomicInt(&voice_mic) / 100.0f; }
+float config_voice_play_gain(void) { return SDL_GetAtomicInt(&voice_level) / 100.0f * 2.0f; }
+int config_voice_noise(void) { return SDL_GetAtomicInt(&voice_noise); }
 void config_window_focus(bool focused) { SDL_SetAtomicInt(&window_focused, focused); }
 bool config_confirm_exit(void) { return SDL_GetAtomicInt(&confirm_exit) != 0; }
 bool config_menu_chord(void) { return SDL_GetAtomicInt(&menu_chord) != 0; }
 bool config_title_back_exit(void) { return SDL_GetAtomicInt(&title_back_exit) != 0; }
 int config_show_battery(void) { return SDL_GetAtomicInt(&show_battery); }
-int config_show_temperature(void) { return SDL_GetAtomicInt(&show_temperature); }
 bool config_show_fps(void) { return SDL_GetAtomicInt(&show_fps) != 0; }
 bool config_restart_required(const Config *c) {
     if (!runtime_ready) return false;
@@ -399,7 +548,7 @@ bool config_validate(const Config *c, char *error, size_t size) {
 
 // What config_save writes: a setting of the table (setting) or a Quest<number> entry (setting NULL)
 typedef struct { const ConfigSetting *setting; const char *section; char key[64], value[256]; bool seen; } Entry;
-#define ENTRY_MAX (HP_QUESTS_MAX + 256)  // (every setting of g_settings, 129 now, and the quests set apart)
+#define ENTRY_MAX (HP_QUESTS_MAX + 448 + TOUCH_COMBOS)  // settings, combo display names, and the quest overrides
 static void normalize(const char *s, char *out, size_t size) {
     size_t n = 0;
     for (; *s && n + 1 < size; s++)
@@ -436,7 +585,22 @@ static bool line_says(const Entry *e, const char *eq, const Config *c) {
     Config read = *c;
     return config_parse(e->setting, v, &read) && config_equal(e->setting, &read, c);
 }
-bool config_save(const Config *c, char *error, size_t error_size) {
+static bool move_file(const char *from, const char *to, bool replace) {
+#ifdef _WIN32
+    return MoveFileExA(from, to, MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0)) != 0;
+#else
+    (void)replace; // callers check backup absence; saves run serially on the UI/game thread
+    return rename(from, to) == 0;
+#endif
+}
+static bool regular_file(const struct stat *status) {
+#ifdef _WIN32
+    return (status->st_mode & _S_IFMT) == _S_IFREG;
+#else
+    return S_ISREG(status->st_mode);
+#endif
+}
+static bool save_files(const Config *c, const char *staged, const char *companion, char *error, size_t error_size) {
     if (!config_validate(c, error, error_size)) return false;
     static Entry entries[ENTRY_MAX];  // (big: off the stack)
     int n = 0;
@@ -514,14 +678,57 @@ bool config_save(const Config *c, char *error, size_t error_size) {
     if (fsync(fileno(out))) ok = false;
 #endif
     if (fclose(out)) ok = false;
-    if (ok) {
-#ifdef _WIN32
-        ok = MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-        ok = rename(temp, path) == 0;
-#endif
-    }
     if (!ok) { remove(temp); return fail(error, error_size, "Could not save settings; the previous file was kept."); }
+    char backup[1200];
+    bool backed_up = false, installed = false;
+    if (companion) {
+        struct stat status;
+        if (snprintf(backup, sizeof backup, "%s.previous", companion) >= (int)sizeof backup ||
+            !strcmp(path, companion) || !strcmp(path, staged) || !strcmp(companion, staged)) {
+            remove(temp);
+            return fail(error, error_size, "Invalid layout save path.");
+        }
+        if (!stat(backup, &status) || errno != ENOENT) {
+            remove(temp);
+            return fail(error, error_size, "A previous layout backup needs recovery before another template can be applied.");
+        }
+        if (stat(staged, &status) || !regular_file(&status)) {
+            remove(temp);
+            return fail(error, error_size, "Could not read the staged layout; previous files were kept.");
+        }
+        if (!stat(companion, &status)) {
+            if (!regular_file(&status) || !move_file(companion, backup, false)) {
+                remove(temp);
+                return fail(error, error_size, "Could not back up the current layout; settings were kept.");
+            }
+            backed_up = true;
+        } else if (errno != ENOENT) {
+            remove(temp);
+            return fail(error, error_size, "Could not read the current layout; settings were kept.");
+        }
+        installed = move_file(staged, companion, false);
+        ok = installed;
+    }
+    if (ok) ok = move_file(temp, path, true);
+    if (!ok) {
+        remove(temp);
+        if (!companion) return fail(error, error_size, "Could not save settings; the previous file was kept.");
+        bool restored = backed_up ? move_file(backup, companion, true) : !installed || remove(companion) == 0;
+        if (!restored)
+            return fail(error, error_size, backed_up
+                ? "Could not restore the previous layout. Settings were kept; recover the .previous layout backup before retrying."
+                : "Could not remove the uncommitted layout. Settings were kept; remove the new layout before retrying.");
+        return fail(error, error_size, "Could not save settings and layout; previous files were kept.");
+    }
     config_store_loaded(c);
+    if (backed_up && remove(backup))
+        fprintf(stderr, "[config] Saved settings and layout, but could not remove %s\n", backup);
     return true;
+}
+bool config_save(const Config *c, char *error, size_t error_size) {
+    return save_files(c, NULL, NULL, error, error_size);
+}
+bool config_save_with_companion(const Config *c, const char *staged, const char *path, char *error, size_t error_size) {
+    if (!staged || !*staged || !path || !*path) return fail(error, error_size, "Invalid layout save path.");
+    return save_files(c, staged, path, error, error_size);
 }

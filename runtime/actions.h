@@ -5,8 +5,8 @@
 // set when it polls the pad, and runtime/hle/input_view.c hooks the engine's two button translators (f_5de4b0 for the
 // gameplay view mb1, f_5de4f8 for the menu view mb2): act_view() replaces the buttons of the word they are given by
 // those of the active actions of the context (a hunt, a town, the menus). Every button of the game is an action in
-// each of the three contexts. Nothing else of the game is touched, and with [Actions] Enable=0 nothing is hooked at
-// all. Enable and ManageMenus are on by default: with no bindings the game plays as without them, but for
+// each of the three contexts. With [Actions] Enable=0 rebinding passes through; the independent touch-run input
+// still works. Enable and ManageMenus are on by default: with no bindings the game plays as without them, but for
 // act_default_binding's.
 //
 // Pure C: no guest memory and no window; the host's keys, mouse and controller come in through ActHost. The ini
@@ -42,19 +42,6 @@ typedef enum {
     // a town or the Hub (the gameplay view while the town avatar plays)
     ACT_TOWN_INTERACT, ACT_TOWN_CANCEL, ACT_TOWN_X, ACT_TOWN_Y, ACT_TOWN_L, ACT_TOWN_RUN, ACT_TOWN_ZL, ACT_TOWN_ZR,
     ACT_TOWN_UP, ACT_TOWN_DOWN, ACT_TOWN_LEFT, ACT_TOWN_RIGHT, ACT_TOWN_L3, ACT_TOWN_R3, ACT_TOWN_PLUS, ACT_TOWN_MINUS,
-    // a hunt: the three Hunter Arts, each on an input of its own (HunterArtKeys): a press asks the game for that Art
-    // directly (hle/input_view.c pl_no_input), whatever the Control Type
-    ACT_ART1, ACT_ART2, ACT_ART3,
-    // a hunt: the confirm key (ConfirmTargets), apart from Interact: A while the hunter stands by a box, a bed or an NPC.
-    // What the hunter stands by is the interactable's category (player+0x32B4, act_set_target); Interact itself is the
-    // function key and works everywhere.
-    ACT_OPEN_TALK,
-    // a hunt: sheathe, apart from Y (no button: hle/input_view.c raises the game's sheathe keys)
-    ACT_SHEATHE,
-    // a hunt: R + X + A as the game reads the three pressed together (no button: hle/input_view.c sets what the game's
-    // input update sets for them): with the weapon away the stationary draw (Long Sword spirit draw, a shield's guard)
-    // also while moving, with it out the Lance's charge and the like
-    ACT_CHORD_RXA,
     ACT_COUNT
 } ActId;
 // The contexts. An action belongs to one of the first three. For act_view a hunt is one of three: ACT_VIEW_MB1 with
@@ -87,26 +74,10 @@ bool act_split_in(const struct ActProfile *p);
 // to an input of its own (any device or weapon class), or with Dodge and Interact on one input, the two are told apart: with the weapon away Crouch delivers B
 // only while the stick is not pushed and Dodge only while it is, so an input shared by Interact and Dodge is a pure
 // interaction standing still (nothing crouches, nothing waits) and a roll while moving. Crouch never shares with Interact.
-// Crouch delivers B only with the weapon away (the hunter can't crouch with it out), so it may share with AttackA.
 #define ACT_STICK_L_DIRS 0xf0000u  // the left stick pushed past half way, in the engine word (INPUTS-MASTER B.1)
 bool act_crouch_split(void);
 bool act_crouch_split_in(const struct ActProfile *p);
 uint32_t act_virtual_bits(uint64_t active);  // the virtual bits the gameplay word gets (any thread): 0 unless split
-// The Hunter Arts on inputs of their own (HunterArtKeys on, the layer on)
-bool act_art_keys(void);
-// The category of the interactable the hunter stands by (player+0x32B4, hle/input_view.c), 0: none. The game thread
-// sets it every player update and the view reads it (ST_CONFIRM): with a category in ConfirmTargets, OpenTalk
-// delivers A and Dodge / Crouch are silent; elsewhere OpenTalk is silent, so A stays the roll.
-// The categories ConfirmTargets defaults to: the supply box (5), a bed (8), the delivery box (9), an NPC (13) and the
-// carrier (17), the ones measured in a hunt (docs/GAME-ACTIONS.md). An ini's ConfirmTargets replaces them; an empty one
-// turns OpenTalk off.
-#define ACT_CONFIRM_TARGETS ((1ull << 5) | (1ull << 8) | (1ull << 9) | (1ull << 13) | (1ull << 17))
-// TargetLog: the interactable's category as it changes, for filling ConfirmTargets in
-bool act_target_log(void);
-// The ConfirmTargets line as the settings screen shows and edits it ("5,8,9,13"; empty: none)
-void act_format_targets(uint64_t mask, char *buf, size_t size);
-bool act_parse_targets(const char *text, uint64_t *mask);
-void act_set_target(uint32_t category);
 int act_default_switch(int id);           // the Switch button (input.h BTN_*, ACT_KCR, ACT_KCZR) Tier 0 gives it; -1: none
 int act_default_button(int id, bool dash_zr);  // the same, the dash role turned into R or ZR: a Switch button (input.h BTN_*); -1: none
 const char *act_shared_with(int id);      // "" or the actions that are the same game input (documented, not an error)
@@ -147,19 +118,6 @@ typedef struct ActProfile {
     bool pointer;   // Pointer: feed the engine's pointer block
     bool split;     // SplitDashWeaponR: Dash and the weapon R-action are two inputs (also when WeaponR has a binding)
     bool sheathed_attack;  // SheathedAttackA: AttackA presses A with the weapon put away too (default: only Interact does)
-    bool art_keys;  // HunterArtKeys: HunterArt1-3 are read (keyboard default 1, 2, 3) and the HUD shows their inputs
-    // SprintSheathes: pressing Dash with the weapon out sheathes it (Valor: a Y tap's stance), as in the later games; only where Dash is
-    // another input than the weapon R-action (act_sprint_sheathe)
-    bool sprint_sheathe;
-    // ConfirmTargets: the interactable categories (1..63) OpenTalk is for. 0 (no target) is never one of them, and
-    // an empty mask turns OpenTalk off: Interact then presses A everywhere it did before.
-    uint64_t confirm_mask;
-    // OpenTalkAlsoInteract: at an open/talk target the interact key presses A too (by default it gives the press up to
-    // OpenTalk, so that the two are one key's halves rather than one key doing both)
-    bool open_talk_union;
-    // TargetLog: one line per change of the interactable's category ("[target] category N"), the way ConfirmTargets is
-    // filled in: walk up to each kind of interactable once and the log has its number (docs/GAME-ACTIONS.md)
-    bool target_log;
     int shared_frames;     // SharedInteractFrames: how long Interact is tried first on an input other hunt actions share (0: 1)
     bool log;       // Log: one line per frame
     int scheme;     // Scheme: which control scheme the settings screen shows (ACT_SCHEME_*; 0: the device last used)
@@ -194,10 +152,6 @@ bool act_rows_clash(const ActProfile *p, int dev, int a, int b);
 uint64_t act_row_claim(ActProfile *p, int dev, int row, int code, int (*sw_sources)(void *, int, int, int *, int),
                        void *user, bool dash_zr);
 int act_rows_unset(const ActProfile *p, int dev, uint64_t *which);  // how many rows are not set (and which)
-// Any Menus-view action with an input of its own (base or a weapon class's, either device; "None" is not one): the
-// settings screen turns ManageMenus on when a Menus binding is chosen, and act_init notes a profile that has them with
-// the menus off.
-bool act_menu_bound(const ActProfile *p);
 
 // ---- ini
 void act_set_log(void (*fn)(const char *line));  // where messages go (default stderr)
@@ -235,7 +189,7 @@ typedef struct {
     // The physical codes Tier 0 reads for a Switch button: dev 0 the controller's, 1 the keyboard's and mouse's.
     int (*sw_sources)(void *user, int btn, int dev, int *codes, int max);
     uint64_t sw_word;    // the Switch buttons Tier 0 has set (host_input.c's word, after its own suppressions)
-    uint64_t sw_script;  // those of them from scripted input (MHGU_INPUT, the control file), which have no source
+    uint64_t sw_script;  // native touch/script buttons (MHGU_INPUT, control file), which have no physical source
     bool suppress;       // Forge's menu or a text entry has the input: nothing is held
     bool dash_zr;        // the dash role is ZR (options +0x446E)
     uint64_t frame;      // presented frames (for act_inject)
@@ -269,19 +223,6 @@ int act_shared_frames(void);
 // `active` is the actions held (hold | pulse); share: act_interact_share; changed: the hunter's action differs from the
 // one when the press began (the caller tracks it while gate->phase is 0); frame: the game's update count
 uint64_t act_gate(ActGate *gate, uint64_t active, uint64_t share, bool changed, uint64_t frame, int delay);
-
-// ---- sprinting sheathes the weapon (SprintSheathes, the game thread)
-// A new press of Dash with the weapon out (ACT_VIEW_MB1, bar closed) asks for the game's sheathe: hle/input_view.c
-// raises its logical keys, Y is never pressed. Nothing where Dash and WeaponR are one input (R stays the guard).
-typedef struct { uint64_t frame; bool dash, ask; } ActSprintSheathe;
-// true in the press's update only (the same when asked again in it)
-bool act_sprint_sheathe(ActSprintSheathe *s, int view, uint64_t active, uint64_t frame);
-// The Sheathe action: true in the update of a new press with the weapon out (ACT_VIEW_MB1)
-typedef struct { uint64_t frame; bool held, ask; } ActSheatheKey;
-bool act_sheathe_key(ActSheatheKey *s, int view, uint64_t active, uint64_t frame);
-// ChordRXA: true in the update of a new press in a hunt, weapon out or away (ACT_VIEW_MB1 / ACT_VIEW_SHEATHED), the bar
-// closed
-bool act_chord_rxa(ActSheatheKey *s, int view, uint64_t active, uint64_t frame);
 
 // ---- the view (game thread)
 // The word the translator gets in a context after the actions: the buttons the context's actions own are replaced by

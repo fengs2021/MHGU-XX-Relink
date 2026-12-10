@@ -873,15 +873,18 @@ struct Index {
      controls are drawn in ArkUI over the XComponent (components/PhoneControls.ets, modelled on
      NX2Harmony) and pushed into the pad. A pressed key is one SDL_GamepadButton (b<N>) or a trigger
      axis (a<N>); a comma list is a combo, pressed in order and released in reverse. */
-  @State touchOn: boolean = true;
+  // OFF by default: the runtime now carries the portable build's own touch controls (runtime/touch.cpp,
+  // drawn in-game with its editor, weapon layouts and combos). This ArkUI layer stays as a fallback for
+  // when that one is switched off in Settings -> Touch.
+  @State touchOn: boolean = false;
   @State touchFace: number = 0.55;
   @State layoutJson: string = '';          // the saved layout (components/TouchLayout.ets format)
   @State editing: boolean = false;         // edit mode: presses drag keys instead of playing
   @State selIndex: number = -1;            // the key the editor acts on
   @State showGrid: boolean = false;
-  @State slideCombo: boolean = true;
+  @State slideCombo: boolean = true;   // 滑动组合：按住一键滑到另一键 = 两者同时按下
   // A physical pad in hand hides the on-screen controls (both drive the same virtual gamepad).
-  @State padActive: boolean = false;   // 滑动组合：按住一键滑到另一键 = 两者同时按下
+  @State padActive: boolean = false;
   private layoutDirty: boolean = false;
   private padReady: boolean = false;
 

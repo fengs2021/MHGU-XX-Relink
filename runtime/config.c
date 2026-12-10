@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <SDL3/SDL.h>
 
@@ -26,6 +28,15 @@
     {SDL_SCANCODE_Q}, {SDL_SCANCODE_E}, {SDL_SCANCODE_TAB}, {SDL_SCANCODE_T}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER}, \
     {SDL_SCANCODE_BACKSPACE}, {SDL_SCANCODE_UP}, {SDL_SCANCODE_DOWN}, {SDL_SCANCODE_LEFT}, {SDL_SCANCODE_RIGHT},          \
     {SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL}, {SDL_SCANCODE_LALT, SDL_SCANCODE_RALT}, {KEY_WHEEL_UP}, {KEY_WHEEL_DOWN}}
+#ifdef __ANDROID__  // (phones: the screen's own size, full screen; the rest as on PC)
+#define CONFIG_DEFAULT_W 0
+#define CONFIG_DEFAULT_H 0
+#define CONFIG_DEFAULT_FXAA 0  // (as the new mhgurecomp.ini says: the first run, before that file is read, too)
+#else
+#define CONFIG_DEFAULT_W 1920
+#define CONFIG_DEFAULT_H 1080
+#define CONFIG_DEFAULT_FXAA 1
+#endif
 // [Graphics] BoldText: on by default on Android (a phone's small screen reads the bolder letters more easily)
 #ifdef __ANDROID__
 #define BOLD_TEXT_DEFAULT 1
@@ -43,27 +54,23 @@
 #define HDR_SCENE_DEFAULT 1
 #define HDR_SCENE_DEFAULT_INI "On"
 #endif
-// [Anti-aliasing] FXAA: off by default on Android
-#ifdef __ANDROID__
-#define FXAA_DEFAULT 0
-#define FXAA_DEFAULT_INI "Off"
-#else
-#define FXAA_DEFAULT 1
-#define FXAA_DEFAULT_INI "On"
-#endif
+// (designated: a new field in config.h needs its default here, and nowhere else)
 #define CONFIG_DEFAULT_VALUES                                                                       \
     /* [Display] */                                                                                 \
     .display_mode = DISPLAY_BORDERLESS,                                                             \
-    .width = 1920,                                                                                  \
-    .height = 1080,                                                                                 \
+    .width = CONFIG_DEFAULT_W,                                                                      \
+    .height = CONFIG_DEFAULT_H,                                                                     \
     .render_w = 0,                                                                                  \
     .render_h = 0,                                                                                  \
     .aspect_ratio = 0.0f,                                                                           \
     .fov = 1.0f,                                                                                    \
     .ui_anchor = UI_CENTER,                                                                         \
+    .fill_screen = 1,                                                                               \
+    .render_scale = 100,                                                                            \
+    .hud_size = 100,                                                                                \
     /* [Anti-aliasing] */                                                                           \
     .msaa = 1,                                                                                      \
-    .fxaa = FXAA_DEFAULT,                                                                           \
+    .fxaa = CONFIG_DEFAULT_FXAA,                                                                    \
     .fxaa_mode = FXAA_ORIGINAL,                                                                     \
     /* [Upscaler] */                                                                                \
     .fsr = 0,                                                                                       \
@@ -72,12 +79,12 @@
     .fsr_objmotion = 1,                                                                             \
     .fsr_reactive = 0.9f,                                                                           \
     .fsr_animsurf = 1,                                                                              \
-    .upscaler_method = UPSCALER_FSR3,                                                               \
+    .fsr_upscaler = FSR_UP_3,                                                                       \
     /* [Graphics] */                                                                                \
+    .stats_x = 0.62f, .stats_y = 0.01f,                                                            \
     .draw_distance = 1.0f,                                                                          \
     .aniso = 1,                                                                                     \
-    .smooth_gradients = 0,                                                                         \
-    .fix_walk_cycle = 1,                                                                            \
+    .smooth_gradients = 0,                                                                          \
     .fix_kerning = 1,                                                                               \
     .bold_text = BOLD_TEXT_DEFAULT,                                                                 \
     /* [HDR] */                                                                                 \
@@ -101,25 +108,49 @@
     /* [Performance] */                                                                             \
     .show_fps = 0,                                                                                  \
     .show_battery = BATTERY_OFF,                                                                    \
-    .show_temperature = TEMP_OFF,                                                                   \
     .fps = 60,                                                                                      \
     .vsync = 1,                                                                                     \
     .shader_prewarm = 1,                                                                            \
     .loading_indicator = 1,                                                                         \
-    .jit = 1,                                                                                       \
+    .low_end = 0,                                                                                   \
+    .shadows = 1,                                                                                   \
+    .draw_grass = 1,                                                                               \
+    .upscale_filter = 0,                                                                           \
+    .effects = 1,                                                                                  \
+    .full_textures = 0,                                                                            \
+    .bloom = 1,                                                                                     \
+    .adreno_fix = 0,                                                                                \
+    .show_stats = 0,                                                                                \
     /* [Controls] */                                                                                \
     .face_buttons = FACE_POSITION,                                                                  \
-    .stick_deadzone = {39, 39},                                                                     \
-    .controller = "Auto",                                                                           \
     .menu_confirm = MENU_CONFIRM_ORIGINAL,                                                          \
     .background_input = 1,                                                                          \
     .kbm_prompts = 1,                                                                               \
+    .prompt_icons = 0,                                                                               \
     .combo_window = COMBO_LENIENT,                                                                  \
     .chat_key = "/",                                                                                \
-    .pause_key = "Pause",                                                                           \
-    .forge_key = "Insert",                                                                          \
+    .pause_key = "Pause",                                                                          \
     .menu_chord = 1,                                                                                \
     .title_back_exit = 1,                                                                           \
+    .lock_on = 1,                                                                                   \
+    .persistent_lock_on = 0,                                                                        \
+    .phone_rumble = 1,                                                                              \
+    /* [Touch] */                                                                                   \
+    .touch_controls = TOUCH_AUTO,                                                                   \
+    .touch_hud = HUD_OFF,                                                                           \
+    .simple_touch_enabled = {0, 0, 0, 0},                                                            \
+    .simple_touch_delay = {30, 30, 30, 30},                                                          \
+    .simple_touch_distance = {2, 2, 2, 2},                                                           \
+    .touch_combo_simultaneous = 1,                                                                   \
+    .touch_auto_r = 0,                                                                              \
+    .touch_floating = 0,                                                                            \
+    .touch_camera = 1.0f,                                                                           \
+    .touch_opacity = 0.8f,                                                                          \
+    .touch_vibration = 1,                                                                           \
+    .touch_show = TOUCH_SHOW_DEFAULT,                                                               \
+    .touch_combo = {"", "", "", "", "", ""},                                                        \
+    .touch_combo_pad = {0, 0, 0, 0, 0, 0},                                                          \
+    .touch_combo_name = {"", "", "", "", "", ""},                                                   \
     /* [Mouse] */                                                                                   \
     .mouse_sensitivity = 1.0f,                                                                      \
     .mouse_sensitivity_y = 1.0f,                                                                    \
@@ -139,8 +170,15 @@
     .ldn_friend_requests = 1,                                                                       \
     .ldn_friend_online_notices = 0,                                                                 \
     .ldn_friend_hub_notices = 0,                                                                    \
-    .ldn_ryu_serve_port = 30456,                                                                    \
-    .ldn_room_serve_port = 24872,                                                                   \
+    .ryu_servers = "",                                                                              \
+    .ryu_host = 0,                                                                                  \
+    .ryu_port = 30456,                                                                              \
+    .ryu_password = "",                                                                             \
+    .room_server = "",                                                                              \
+    .room_host = 0,                                                                                 \
+    .room_port = 24872,                                                                             \
+    .room_name = "MHGU",                                                                            \
+    .room_password = "",                                                                                  \
     .sync_small_monsters = 1,                                                                       \
     .lag_compensation = 1,                                                                          \
     .share_urgent = 1,                                                                              \
@@ -159,8 +197,15 @@
     .volume = 100,                                                                                  \
     .mute_in_background = 0,                                                                        \
     .audio_output = AUDIO_OUT_STEREO,                                                               \
+    .reverb = 1,                                                                                    \
+    /* [Voice] */                                                                                   \
+    .voice_mode = VOICE_OFF,                                                                        \
+    .mic_volume = 100,                                                                              \
+    .voice_volume = 70,                                                                             \
+    .noise_suppression = 0,                                                                         \
     /* [Application] */                                                                             \
     .confirm_exit = 1,                                                                              \
+    .pause_background = 1,                                                                          \
     .language = 0,                                                                                  \
     .button_icons = 0,                                                                              \
     .menu_theme = THEME_HUNTER,                                                                     \
@@ -170,12 +215,12 @@
     .backups_on = 1,                                                                                \
     .save_backups = 10,                                                                             \
     .backup_location = "",                                                                          \
+    .save_dir = "",                                                                                 \
+    .game_dir = "",                                                                                 \
     .second_display = 0,                                                                            \
     .bottom_panels = BOTTOM_PANELS_DEFAULT,                                                         \
     .bottom_background = BOTTOM_BG_DARK,                                                            \
-    .bottom_wallpaper = "",                                                                         \
-    .bottom_window = BOTTOM_WINDOW_FULL,                                                            \
-
+    .bottom_wallpaper = ""
 Config g_config = {CONFIG_DEFAULT_VALUES};
 Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
@@ -188,21 +233,31 @@ uint32_t g_ui_size[2] = {1280, 720};
 float g_ui_anchor_aspect = 16.0f / 9.0f;
 uint32_t g_fsr_output[2];
 float g_fsr_lod_bias;
+const char *g_fsr4_fallback;
 
 static const char DEFAULT_INI[] =
-    "; MHGU Recomp settings. Delete this file to reset to default settings, the file is regenerated.\n"
+    "; MHGU Relink settings. Delete this file to reset to default settings, the file is regenerated.\n"
     "\n"
     "[Display]\n"
     "; Fullscreen, Windowed, Borderless\n"
     "Mode = Borderless\n"
     "\n"
     "; Resolution (WxH)\n"
+#ifdef __ANDROID__
+    "Resolution = Desktop\n"
+#else
     "Resolution = 1920x1080\n"
+#endif
     "\n"
     "; Rendering resolution (WxH)\n"
     "; Higher = sharper (for supersampling)\n"
     "; Default: Auto\n"
     "RenderResolution = Auto\n"
+    "\n"
+    "; With RenderResolution Auto: the 3D picture's resolution, in percent of the screen's (lower = faster, softer)\n"
+    "; Between 25 and 100\n"
+    "; Default: 100\n"
+    "RenderScale = 100\n"
     "\n"
     "; Set to 16:9 to preserve the game's native aspect ratio\n"
     "; Default: Auto\n"
@@ -218,30 +273,39 @@ static const char DEFAULT_INI[] =
     "; Default: Center\n"
     "UIAnchor = Center\n"
     "\n"
+    "; On a screen wider than 16:9, movies and the menus' backdrops fill it (a little is cut above and below) instead\n"
+    "; of showing bars at the sides\n"
+    "; Default: On\n"
+    "FillScreen = On\n"
+    "\n"
     "[Anti-aliasing]\n"
     "; Multi-Sample Anti Aliasing, cycle modes with F7 key\n"
     "; Off, 2x, 4x, 8x\n"
     "; Default: Off\n"
     "MSAA = Off\n"
     "\n"
-    "; GU's default FXAA. It costs GPU time: off by default on Android\n"
-    "; Default: On (Off on Android)\n"
-    "FXAA = " FXAA_DEFAULT_INI "\n"
+    "; GU's default FXAA\n"
+    "; Default: On\n"
+#ifdef __ANDROID__  // (off on phones: a fifth of the frame rate on a Mali, and a green line at the screen's edges there)
+    "FXAA = Off\n"
+#else
+    "FXAA = On\n"
+#endif
     "\n"
-    "; Which FXAA method to use.\n"
+    "; Which FXAA: Original is GU's own, 3_11 is FXAA 3.11, which keeps textures sharper\n"
     "; Original, 3_11\n"
     "; Default: Original\n"
     "FXAAMode = Original\n"
     "\n"
     "[Upscaler]\n"
-    "; Temporal upscaling\n"
+    "; FSR temporal upscaling\n"
     "; Default: Off\n"
     "FSR = Off\n"
     "\n"
-    "; Temporal upscaler to use when FSR is On.\n"
-    "; FSR3 (AMD FSR 3.1), SGSR2 (Qualcomm Snapdragon GSR 2, the mobile 2-pass variant)\n"
+    "; Which upscaler to use (FSR3 is FSR 3.1)\n"
+    "; FSR3, FSR4\n"
     "; Default: FSR3\n"
-    "Method = FSR3\n"
+    "Upscaler = FSR3\n"
     "\n"
     "; FSR quality\n"
     "; NativeAA, Quality, Balanced, Performance, UltraPerformance\n"
@@ -273,14 +337,14 @@ static const char DEFAULT_INI[] =
     "; Default: 1.0\n"
     "DrawDistance = 1.0\n"
     "\n"
-    "; Anisotropic filtering, improves texture sharpness.\n"
-    "; Off: vanilla\n"
+    "; Anisotropic filtering: keeps textures seen at a slant (the ground, walls, roads) sharp into the distance.\n"
+    "; Off: as the game draws them\n"
     "; Off, 2x, 4x, 8x, 16x\n"
     "; Default: Off\n"
     "AnisotropicFiltering = Off\n"
     "\n"
     "; Renders the picture with 16 bits per colour instead of 8, so dark skies and soft glows show no colour bands.\n"
-    "; Slightly impacts GPU performance.\n"
+    "; Costs GPU time: about 1 ms a frame at 1600x1000, more at higher resolutions\n"
     "; Default: Off\n"
     "SmoothGradients = Off\n"
     "\n"
@@ -288,10 +352,6 @@ static const char DEFAULT_INI[] =
     "; (closer pairs such as \"Va\" and \"To\"). Off: the text as the game sets it\n"
     "; Default: On\n"
     "FixKerning = On\n"
-    "\n"
-    "; Evens out the lurch forward the village walk makes once every stride\n"
-    "; Default: On\n"
-    "FixWalkCycle = On\n"
     "\n"
     "; Draws letters slightly thicker and wider, as the original game does. Some players, including players with\n"
     "; dyslexia, find this easier to read. Off: letters at their true size, thinner and crisper\n"
@@ -369,21 +429,6 @@ static const char DEFAULT_INI[] =
     "Analysis = Off\n"
     "\n"
     "[Performance]\n"
-    "; Show the frame rate (FPS) in a small box on the screen. Drag it with the mouse while the settings menu is open\n"
-    "; Default: Off\n"
-    "ShowFPS = Off\n"
-    "\n"
-    "; Android only: show the battery's charge (in percent) in the same box as the frame rate, or in a box of its own\n"
-    "; Off, WithFPS, ByItself\n"
-    "; Default: Off\n"
-    "ShowBattery = Off\n"
-    "\n"
-    "; Android only: show the device's temperature (its battery's) under the frame rate, or in a box of its own when the\n"
-    "; frame rate is off\n"
-    "; Off, Celsius, Fahrenheit\n"
-    "; Default: Off\n"
-    "ShowTemperature = Off\n"
-    "\n"
     "; Framerate cap\n"
     "; Between 30 and 240\n"
     "; Default: 60\n"
@@ -397,37 +442,44 @@ static const char DEFAULT_INI[] =
     "; Default: On\n"
     "ShaderPrewarm = On\n"
     "\n"
+    "; Off, On or Toaster. On, for a weak phone: no bloom or depth of field, cheaper and smaller textures, and the HUD stays\n"
+    "; sharp over a smaller 3D picture. Toaster: all of that and more, for speed and the battery before looks: the HUD at\n"
+    "; most 540 lines tall and lighter textures still. It does not change the resolution, the frame rate, Shadows, Bloom or\n"
+    "; Reverb by itself: the menu's switch does that\n"
+    "; Default: Off\n"
+    "LowEnd = Off\n"
+    "\n"
+    "; The shadows of the hunters, monsters and scenery. Off: none, a little faster on a weak GPU\n"
+    "; Default: On\n"
+    "ShadowsOn = On\n"
+    "\n"
+    "; Draw the scenery grass. Off skips its draw, for speed on a weak phone\n"
+    "; Default: On\n"
+    "GrassOn = On\n"
+    "\n"
+    "; The glow around lights and the blur of what is far away (bloom and depth of field). Off: faster on a weak GPU\n"
+    "; Default: On\n"
+    "BloomOn = On\n"
+    "\n"
+    "; An Adreno GPU with a Vulkan 1.1 driver can show the 3D picture repeated in a grid below 720 lines without MSAA.\n"
+    "; Auto keeps 2x MSAA there; Off leaves MSAA as set (faster, and some of those drivers look better without it)\n"
+    "; Auto, Off\n"
+    "AdrenoFix = Auto\n"
+    "\n"
+    "; Shows the frame rate, the frame time and the device's temperature in a corner of the screen\n"
+    "; Default: Off\n"
+    "ShowStats = Off\n"
+    "\n"
     "; A \"Loading\" box in the bottom right corner while the game starts up and prepares its shaders. Not in the\n"
     "; settings menu: turn it off here if it stays on screen or gets in the way.\n"
     "; Default: On\n"
     "LoadingIndicator = On\n"
-    "\n"
-    "; Runs Forge plugins and code changed by cheats as native code instead of interpreting it, which is much faster.\n"
-    "; Turn it off if the game crashes with plugins or cheats. Takes effect after a restart.\n"
-    "; Default: On\n"
-    "JIT = On\n"
     "\n"
     "[Controls]\n"
     "; Controller face button layout. Set to \"Label\" to reverse A/B and X/Y on XBox controllers to match the button prompts (not recommended)\n"
     "; Position, Label\n"
     "; Default: Position\n"
     "FaceButtons = Position\n"
-    "\n"
-    "; How far the left stick (moving) has to be tilted before the game sees it, in percent of a full tilt. Lower lets\n"
-    "; small tilts count. Too low and a stick that doesn't rest exactly in the middle moves the hunter by itself\n"
-    "; Between 0 and 90\n"
-    "; Default: 39 (the game's own)\n"
-    "LeftStickDeadzone = 39\n"
-    "\n"
-    "; The same for the right stick (the camera)\n"
-    "; Between 0 and 90\n"
-    "; Default: 39 (the game's own)\n"
-    "RightStickDeadzone = 39\n"
-    "\n"
-    "; The controller this window reads. Auto: any controller, the one a button was last pressed on. Pick one in the\n"
-    "; settings menu (Controls) when two copies of the game run on one computer, one controller each\n"
-    "; Default: Auto\n"
-    "Controller = Auto\n"
     "\n"
     "; Confirm button in the settings menu (F1, or Minus + Plus on a controller). The game's own menus are unchanged.\n"
     "; Original, South (bottom button), East (right button)\n"
@@ -442,6 +494,14 @@ static const char DEFAULT_INI[] =
     "; button that does it instead. A controller always gets the game's own prompts\n"
     "; Default: On\n"
     "KeyboardPrompts = On\n"
+    "\n"
+    "; In-game controller button prompts: Switch (the game's own), Xbox or PlayStation\n"
+    "; Default: Xbox on HarmonyOS (gamepad bridge exposes an Xbox One pad)\n"
+#if defined(__OHOS__)
+    "PromptIcons = Xbox\n"
+#else
+    "PromptIcons = Switch\n"
+#endif
     "\n"
     "; How long the game waits for a second button after the first, for inputs like X+A. Lenient: as long as at 30 fps\n"
     "; (on the Switch) at any frame rate. Strict: a fixed number of frames, so the higher the frame rate, the closer\n"
@@ -465,16 +525,20 @@ static const char DEFAULT_INI[] =
     "; Default: /\n"
     "ChatKey = /\n"
     "\n"
-    "; Pause/Suspend: the key that pauses the game and resumes it (Esc and Enter resume it too). Offline only: not in a\n"
-    "; hub or with Hunter Search, and not while the game saves. A key's name as the settings menu shows it, or nothing\n"
-    "; for none\n"
-    "; Default: Pause\n"
-    "PauseKey = Pause\n"
+    "; The game's rumble also on the phone's own vibrator (with or without a controller)\n"
+    "; Default: On\n"
+    "PhoneRumble = On\n"
     "\n"
-    "; The key that opens and closes the Forge menu (the Forge plugins' settings). Numpad 0 with Num Lock off counts as\n"
-    "; Insert. A key's name as the settings menu shows it, or nothing for none (the settings' Mods tab still opens it)\n"
-    "; Default: Insert\n"
-    "ForgeMenuKey = Insert\n"
+    "; The lock-on, as in the newer games: the target icon or the right stick's click keep the camera on the monster,\n"
+    "; and a bow's or a bowgun's shots go to it; a tap while locked takes the next large monster in the area.\n"
+    "; Off: the icon turns the camera to it once, as in the original game\n"
+    "; Default: On\n"
+    "LockOn = On\n"
+    "\n"
+    "; Keep an enabled lock until it is manually cancelled; while aiming, track the selected monster's body.\n"
+    "; Tap the target icon to switch monsters; hold it for half a second or click the right stick to toggle the lock.\n"
+    "; Requires LockOn. Default: Off\n"
+    "PersistentLockOn = Off\n"
     "\n"
     "[Mouse]\n"
     "; Mouse sensitivity\n"
@@ -509,12 +573,125 @@ static const char DEFAULT_INI[] =
     "; Default: On\n"
     "MouseInput = On\n"
     "\n"
+    "[Touch]\n"
+    "; The controls on the screen (a phone): Auto shows them while no controller is connected\n"
+    "; Auto, On, Off\n"
+    "; Default: Auto\n"
+    "Controls = Auto\n"
+    "\n"
+    "; While they show, the HUD moves out of the thumbs' way: the status to the left edge, the item bar to the bottom\n"
+    "; middle, the Hunter Arts and the target camera to the top right\n"
+    "; Off: native HUD; On: native HUD moved\n"
+    "MoveHUD = Off\n"
+    "\n"
+    "; With the weapon sheathed, slide the fixed or floating movement stick past its rim to hold native R\n"
+    "; and run when the game allows running; it starts at 1.60x the radius and holds until 1.45x\n"
+    "; With the weapon drawn it does not run, so R never becomes a guard or weapon action\n"
+    "; Manual R, combos and a controller's R work as before\n"
+    "; Default: Off\n"
+    "AutoR = Off\n"
+    "\n"
+    "; Start the left stick where your finger lands; Off keeps the layout's fixed position\n"
+    "; Default: Off\n"
+    "FloatingStick = Off\n"
+    "\n"
+    "; Which virtual buttons are shown in the universal layout, in quests and menus\n"
+    "ShowAttacks = On\n"
+    "ShowDodge = On\n"
+    "ShowGuard = On\n"
+    "ShowSheathe = On\n"
+    "ShowPlus = On\n"
+    "ShowMinus = Off\n"
+    "ShowDpad = On\n"
+    "ShowL = Off\n"
+    "ShowZL = Off\n"
+    "ShowZR = Off\n"
+    "ShowL3 = Off\n"
+    "ShowR3 = Off\n"
+    "ShowStick = On\n"
+    "\n"
+    "; Legacy ranged display settings retained for compatibility; the universal layout has no ranged layout\n"
+    "ShowRanged = On\n"
+    "ShowFire = On\n"
+    "ShowSecond = On\n"
+    "ShowAim = On\n"
+    "ShowRangedSpecial = On\n"
+    "ShowAmmo = On\n"
+    "\n"
+    "; Arrows beside the item bar. A swipe on the bar turns it too\n"
+    "; Default: Off\n"
+    "ShowItemArrows = Off\n"
+    "\n"
+    "; Buttons of your own, each pressing several of the game's together: A+X, ZL+R, L+Up...\n"
+    "; A B X Y L R ZL ZR Plus Minus Up Down Left Right L3 R3, joined by +\n"
+    "; ComboNPad: a controller's button that does the same: None, L3, R3, Minus, Guide, Misc, Paddle1 to Paddle4, Touchpad\n"
+    "Combo1 =\n"
+    "Combo1Pad = None\n"
+    "Combo1Name =\n"
+    "Combo2 =\n"
+    "Combo2Pad = None\n"
+    "Combo2Name =\n"
+    "Combo3 =\n"
+    "Combo3Pad = None\n"
+    "Combo3Name =\n"
+    "Combo4 =\n"
+    "Combo4Pad = None\n"
+    "Combo4Name =\n"
+    "Combo5 =\n"
+    "Combo5Pad = None\n"
+    "Combo5Name =\n"
+    "Combo6 =\n"
+    "Combo6Pad = None\n"
+    "Combo6Name =\n"
+    "; ComboNName: a display name; empty uses the combined button names\n"
+    "; The universal layout uses UniversalCombo1..6; other layout keys remain for compatibility\n"
+    "; Custom templates save all six Universal combinations, controller bindings and display names\n"
+#define DEFAULT_LAYOUT_COMBOS(name) \
+    name "Combo1 =\n" name "Combo1Pad = None\n" name "Combo2 =\n" name "Combo2Pad = None\n" \
+    name "Combo3 =\n" name "Combo3Pad = None\n" name "Combo4 =\n" name "Combo4Pad = None\n" \
+    name "Combo5 =\n" name "Combo5Pad = None\n" name "Combo6 =\n" name "Combo6Pad = None\n"
+    DEFAULT_LAYOUT_COMBOS("GreatSword")
+    DEFAULT_LAYOUT_COMBOS("SwordShield")
+    DEFAULT_LAYOUT_COMBOS("Hammer")
+    DEFAULT_LAYOUT_COMBOS("Lance")
+    DEFAULT_LAYOUT_COMBOS("HeavyBowgun")
+    DEFAULT_LAYOUT_COMBOS("LightBowgun")
+    DEFAULT_LAYOUT_COMBOS("LongSword")
+    DEFAULT_LAYOUT_COMBOS("SwitchAxe")
+    DEFAULT_LAYOUT_COMBOS("Gunlance")
+    DEFAULT_LAYOUT_COMBOS("Bow")
+    DEFAULT_LAYOUT_COMBOS("DualBlades")
+    DEFAULT_LAYOUT_COMBOS("HuntingHorn")
+    DEFAULT_LAYOUT_COMBOS("InsectGlaive")
+    DEFAULT_LAYOUT_COMBOS("ChargeBlade")
+    DEFAULT_LAYOUT_COMBOS("Prowler")
+    DEFAULT_LAYOUT_COMBOS("Melee1")
+    DEFAULT_LAYOUT_COMBOS("Melee2")
+    DEFAULT_LAYOUT_COMBOS("Melee3")
+    DEFAULT_LAYOUT_COMBOS("RangedLayout")
+    DEFAULT_LAYOUT_COMBOS("Universal")
+#undef DEFAULT_LAYOUT_COMBOS
+    "\n"
+    "; How far a drag turns the camera (1: about 90 degrees for a drag the screen's height)\n"
+    "; Between 0.2 and 5\n"
+    "; Default: 1.0\n"
+    "CameraSpeed = 1.0\n"
+    "\n"
+    "; How solid the controls are drawn\n"
+    "; Between 0.2 and 1\n"
+    "; Default: 0.8\n"
+    "Opacity = 0.8\n"
+    "\n"
+    "; A short vibration when a touch control is pressed\n"
+    "; Default: On\n"
+    "Vibration = On\n"
+    "\n"
     "[Keybinds]\n"
     "; The keys or mouse buttons for each Switch button, for moving (the left stick) and for turning the item bar\n"
     "; (ItemLeft / ItemRight: one item per press, in a hunt, without holding L).\n"
     "; Up to two each, separated by a comma, or None.\n"
     "; Mouse buttons: Mouse Left, Mouse Right, Mouse Middle, Mouse 4, Mouse 5, Wheel Up, Wheel Down.\n"
-    "; Esc, F1 and F7 to F12 are the recomp's own keys.\n"
+    "; Esc, Insert, F1 and F7 to F12 are the recomp's own keys.\n"
     "MoveUp = W\n"
     "MoveDown = S\n"
     "MoveLeft = A\n"
@@ -551,7 +728,7 @@ static const char DEFAULT_INI[] =
     "\n"
     "; Hub server for playing over the internet without port forwarding: hubs you create are listed there, and\n"
     "; Search Hubs shows its hubs next to the LAN's. host or host:port (default port 39510).\n"
-    "; Empty: the default server. Off: no internet hubs.\n"
+    "; Empty: use the default server. Off: no internet hubs.\n"
     "; Default:\n"
     "Server =\n"
     "\n"
@@ -582,6 +759,45 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "FriendHubNotices = Off\n"
     "\n"
+    "; Crossplay is automatic: RyuServers/RyuHost enable Ryujinx players, RoomServer/RoomHost enable suyu-family rooms.\n"
+    "; Set both to share one hub; leave the addresses empty to stay on native/local hubs only. Use the same MHGU 1.4.0.\n"
+    "\n"
+    "; RyuLdn server addresses, host[:port], separated by commas. Default port: 30456. Leave empty when only running the built-in server. Use a server that allows your client.\n"
+    "; Default: \n"
+    "RyuServers =\n"
+    "\n"
+    "; Run a RyuLdn server on this device for Ryujinx players. Other players use this device address and RyuPort as their LDN server. Internet connections need port forwarding or a shared VPN.\n"
+    "; Default: Off\n"
+    "RyuHost = Off\n"
+    "\n"
+    "; TCP port for the built-in RyuLdn server. Between 1 and 65535.\n"
+    "; Default: 30456\n"
+    "RyuPort = 30456\n"
+    "\n"
+    "; RyuLdn lobby passphrase. Empty means public. For a private lobby use Ryujinx- followed by eight hexadecimal digits and use the same passphrase on every client.\n"
+    "; Default: \n"
+    "RyuPassword =\n"
+    "\n"
+    "; suyu-compatible room server address, host[:port] or [IPv6]:port. Default port: 24872. Empty uses no remote room; RoomHost can run one on this device.\n"
+    "; Default: \n"
+    "RoomServer =\n"
+    "\n"
+    "; Run a suyu-compatible room on this device for suyu, yuzu, Eden or Citron clients with multiplayer support. Other players use this device address and RoomPort. Internet connections need port forwarding or a shared VPN.\n"
+    "; Default: Off\n"
+    "RoomHost = Off\n"
+    "\n"
+    "; Port for the built-in room server. Between 1 and 65535.\n"
+    "; Default: 24872\n"
+    "RoomPort = 24872\n"
+    "\n"
+    "; Name used for the built-in room and when joining a room.\n"
+    "; Default: MHGU\n"
+    "RoomName = MHGU\n"
+    "\n"
+    "; Room password. Empty allows joining without a password. Every player must use the same password.\n"
+    "; Default: \n"
+    "RoomPassword =\n"
+    "\n"
     "; Sync small monsters between players in multiplayer. Everyone in the hunt should use the same setting.\n"
     "; Default: On\n"
     "SyncSmallMonsters = On\n"
@@ -598,47 +814,12 @@ static const char DEFAULT_INI[] =
     "; Default: On\n"
     "ShareUrgentCredit = On\n"
     "\n"
-    "; Clearing a Deviant (Special Permit) quest posted by someone else also counts for you, if you have unlocked it\n"
-    "; yourself, so the next level unlocks as if you had posted it. The original game only counts it for the hunter who\n"
-    "; posted it. This only changes your own save, the others in the quest have their own setting.\n"
+    "; Clearing a Deviant (Special Permit) quest posted by someone else also counts for you, if you have\n"
+    "; unlocked it yourself, so the next level unlocks as if you had posted it. The original game only counts\n"
+    "; it for the hunter who posted it. This only changes your own save, the others in the quest have their\n"
+    "; own setting.\n"
     "; Default: On\n"
     "ShareDeviantCredit = On\n"
-    "; Crossplay with Ryujinx players. RyuServers: Ryujinx LDN servers whose lobbies show up in Search Hubs next to\n"
-    "; the others (host or host:port, comma separated; default port 30456). Empty: no crossplay. RyuHost: the server a\n"
-    "; hub you create is made on, so Ryujinx players can join it (their LDN server = the same address); empty: a\n"
-    "; normal hub. RyuPassphrase: empty = public lobbies, or Ryujinx- and 8 hex digits for a private group (Ryujinx\n"
-    "; players enter the same). Everyone needs game version 1.4.0. The port's extras (small monster sync, HP scaling)\n"
-    "; are off in a hub with Ryujinx players. Ryujinx's public server is for Ryujinx users: use your own LdnServer.\n"
-    "; Default:\n"
-    "RyuServers =\n"
-    "RyuHost =\n"
-    "RyuPassphrase =\n"
-    "; RyuServe = On: this game runs the Ryujinx LDN server itself while local play is open, so nobody needs a separate\n"
-    "; LdnServer: Ryujinx players set their LDN server to this PC's address (port RyuServePort, default 30456; forward\n"
-    "; it or use a VPN such as Radmin), and hubs you create are made on it (RyuHost can stay empty).\n"
-    "; Default: Off\n"
-    "RyuServe = Off\n"
-    "RyuServePort = 30456\n"
-    "\n"
-    "; RoomServe = On: this game also runs a small suyu-style room itself while local play is open, so suyu, yuzu, Eden and\n"
-    "; Citron players join it (their multiplayer room address = this PC, port RoomServePort, default 24872; forward it\n"
-    "; for the internet) and play in the same hubs as Ryujinx players. Hubs you create are shared with the room. The room\n"
-    "; password is RoomPassword.\n"
-    "RoomServe = Off\n"
-    "RoomServePort = 24872\n"
-    "\n"
-    "; Crossplay with suyu/yuzu/Eden emulators. RoomServer: the\n"
-    "; room's address (host or host:port, default port 24872); this game joins it while local play is open, and the\n"
-    "; emulators' hubs show up in Search Hubs. RoomHost = On: a hub you create lives in the room, so their players can\n"
-    "; search and join it. RoomName: your name in the room. The same game version (1.4.0) is needed, and the port's extras\n"
-    "; (small monster sync, HP scaling) are off in such a hub. With RyuHost set as well the hub stays on that server and\n"
-    "; the room's players join it there: Ryujinx and suyu players share one hub.\n"
-    "; Default: Off\n"
-    "RoomServer =\n"
-    "RoomPassword =\n"
-    "RoomName =\n"
-    "RoomHost = Off\n"
-    "\n"
     "\n"
     "[Monster HP]\n"
     "; Playercount-specific HP multipliers for monsters in Hub quests.\n"
@@ -666,7 +847,7 @@ static const char DEFAULT_INI[] =
     "HubHP = 1.5\n"
     "\n"
     "[Quest Rewards]\n"
-    "; At the end of a quest, press and hold A on the Reward Box (Send to the Item Box option) to rapidly send items one-by-one, similar to World/Rise/Wilds. The same on the Palico Trader's and the Meownster Hunters' boxes.\n"
+    "; At the end of a quest, press and hold A on the Reward Box (Send to the Item Box option) to rapidly send items one-by-one, similar to World/Rise/Wilds.\n"
     "; Default: On\n"
     "HoldASend = On\n"
     "\n"
@@ -698,20 +879,51 @@ static const char DEFAULT_INI[] =
     "MuteInBackground = Off\n"
     "\n"
     "; Speakers: Stereo, or 5.1 (front left / right, center, subwoofer, rear left / right) for a surround system.\n"
+    "; The game mixes its sound in 5.1 either way; Stereo folds it down to two channels.\n"
     "; Default: Stereo\n"
     "Output = Stereo\n"
     "\n"
-    "; Which playback device to use for the audio.\n"
+    "; Playback device, by its name as the settings menu lists it (\"Speakers (Realtek(R) Audio)\"...): always that\n"
+    "; device, no sound while it is unplugged. Empty or Default: the system's default device, followed when it changes.\n"
     "; Default: empty\n"
     "Device =\n"
     "\n"
+    "; The echo of caves and rooms (the game's reverb). Off: the sound is dry, and a weak phone's processor does less\n"
+    "; Default: On\n"
+    "Reverb = On\n"
+    "\n"
+    "[Voice]\n"
+    "; Talk to the other hunters in a hunt, if their game has voice chat on too\n"
+    "; Off, Always (the microphone is open for the whole hunt), PushToTalk (it is open while you hold the voice key)\n"
+    "; Default: Off\n"
+    "VoiceChat = Off\n"
+    "\n"
+    "; How loud the other hunters hear you, in percent\n"
+    "; Between 0 (silent) and 100\n"
+    "; Default: 100\n"
+    "MicVolume = 100\n"
+    "\n"
+    "; How loud you hear the other hunters, in percent. Doubled, as in MHXX: 50 is the game's own sound's level\n"
+    "; Between 0 (silent) and 100\n"
+    "; Default: 70\n"
+    "VoiceVolume = 70\n"
+    "\n"
+    "; Turn down the room's echo and steady background noise on your microphone. It uses a little more of the processor\n"
+    "; Default: Off\n"
+    "NoiseSuppression = Off\n"
+    "\n"
     "[Application]\n"
-    "; Ask before the game window closes (closing does not automatically save the game)\n"
+    "; The game stops while the app is in the background (a phone: another app or the home screen), so it uses no\n"
+    "; battery there; it goes on where it was when you come back\n"
+    "; Default: On\n"
+    "PauseInBackground = On\n"
+    "\n"
+    "; Ask before the game window closes (closing does not save the game)\n"
     "; Default: On\n"
     "ConfirmExit = On\n"
     "\n"
     "; Language of the settings menu (F1, or Minus + Plus on a controller)\n"
-    "; English, Spanish, Chinese, Korean\n"
+    "; English, Spanish, Simplified Chinese\n"
     "; Default: English\n"
     "Language = English\n"
     "\n"
@@ -730,14 +942,14 @@ static const char DEFAULT_INI[] =
     "; Default: 100\n"
     "MenuScale = 100\n"
     "\n"
-    "; What mhgurecomp-updater does when it is started: check GitHub for a newer release and ask before installing it,\n"
-    "; install it without asking, or only start the game. Starting mhgurecomp itself never checks or updates.\n"
+    "; What mhgu-relink-updater does when it is started: check GitHub for a newer release and ask before installing it,\n"
+    "; install it without asking, or only start the game. Starting mhgu-relink itself never checks or updates.\n"
     "; Ask, Auto, Off\n"
     "; Default: Ask\n"
     "Updates = Ask\n"
     "\n"
     "; PC only. The folder the save is kept in (the one that holds save_0), for example on another drive or in a synced\n"
-    "; folder. Empty: the default (%APPDATA%\\MHGURecomp\\save on Windows, ~/.local/share/MHGURecomp/save on Linux).\n"
+    "; folder. Empty: the default Saves folder (%APPDATA%\\Saves on Windows, ~/.local/share/Saves on Linux).\n"
     "; Your save is not moved: copy save_0 there yourself. Takes effect at the next start\n"
     "SaveLocation =\n"
     "\n"
@@ -757,7 +969,7 @@ static const char DEFAULT_INI[] =
     "BackupLocation =\n"
     "\n"
     "[Android]\n"
-    "; Android only. The folder the save is kept in, so syncing software can keep it in step: the one that holds save_0. Empty: the app's own\n"
+    "; Android only. A folder that holds save_0, for syncing with other devices. Empty: Saves/ in the selected files folder\n"
     "; folder. Set it with Save folder in the settings menu (Android tab): the app needs Android's \"All files access\"\n"
     "; to use a folder outside its own. Takes effect at the next start\n"
     "SaveFolder =\n"
@@ -766,48 +978,48 @@ static const char DEFAULT_INI[] =
     "; card), so they don't have to fit in the app's own folder. Empty: the data folder in the app's own folder. Set it with\n"
     "; Game files folder in the settings menu (Android tab): the app needs Android's \"All files access\". Takes effect at the next start\n"
     "GameFolder =\n"
-#ifdef MHGU_DUAL_SCREEN
     "\n"
     "[Dual Screen]\n"
-    "; Enable MHXX-style dual screen support for certain HUD elements and Hunter Arts, useful for the AYN Thor.\n"
-    "; Can be a bit finicky on PC setups.\n"
+    "; MHXX's bottom screen on a second display (a dual-screen handheld, or another monitor on PC).\n"
     "; Default: Off\n"
     "SecondDisplay = Off\n"
     "\n"
     "; The bottom screen's panels, as MHXX's Panel Customize places them on its 4 x 3 grid: name@column,row, columns 0..3\n"
-    "; from the left, rows 0..2 from the top. A panel covers its size from there; a later panel replaces what it covers.\n"
-    "; arts3v 2x3 (three Hunter Arts, stacked: touch one to use it), arts3h 4x1 (the same in a row), map 2x2 (the game's\n"
-    "; minimap: touch to switch the zoomed and the whole map), itembar 2x1 (touch the middle to use the item, the sides\n"
-    "; to change it), status 4x1 (clock, health, stamina, sharpness), palico 4x1, target 2x1 (touch to switch the\n"
-    "; target), dpad 2x2 (touch to turn the camera)\n"
+    "; from the left, rows 0..2 from the top. arts3v 2x3, arts3h 4x1, map 2x2, itembar 2x1, status 4x1, palico 4x1,\n"
+    "; target 2x1, dpad 2x2.\n"
     "; Default: " BOTTOM_PANELS_DEFAULT "\n"
     "Panels = " BOTTOM_PANELS_DEFAULT "\n"
     "\n"
-    "; What the bottom screen shows under its panels, and alone out of a quest: Dark (MHXX's grey), Black (an OLED\n"
-    "; screen's pixels stay off), Wallpaper (a picture of your own: below)\n"
+    "; What the bottom screen shows under its panels: Dark, Black, Wallpaper (a picture of your own: below)\n"
     "; Default: Dark\n"
     "Background = Dark\n"
     "\n"
-    "; The wallpaper: a 24-bit BMP you put in the wallpapers folder (beside the game; Android: in the app's files), scaled\n"
-    "; to cover the screen.\n"
-    "; Empty: each BMP of the folder in turn, 30 seconds each\n"
+    "; The wallpaper: a 24-bit BMP in the wallpapers folder, scaled to cover the screen. Empty: each BMP in turn, 30 s each\n"
     "; Default: (empty)\n"
-    "Wallpaper =\n"
-#ifndef __ANDROID__
-    "\n"
-    "; The bottom screen's window: FullScreen (it fills the first monitor the game isn't on and never takes the focus from\n"
-    "; the game: a small touch screen, a dual-screen handheld's second panel) or Windowed (an ordinary window you move and\n"
-    "; size on any monitor, the panels kept in shape; click it and press F11 for full screen on its monitor and back)\n"
-    "; Default: FullScreen\n"
-    "Window = FullScreen\n"
-#endif
-#endif
-    ;
+    "Wallpaper =\n";
 
 void config_path(char *buf, size_t size) {
     const char *e = getenv("MHGU_CONFIG");
     if (e && *e) { snprintf(buf, size, "%s", e); return; }
-    snprintf(buf, size, "mhgurecomp.ini");  // (started on its own the game runs in its folder, or MHGU_HOME: main.c)
+    // Started on its own the game runs in its folder (or MHGU_HOME: main.c), where mhgurecomp.ini lives. A
+    // package install runs from its own (root owned) folder instead, so a settings change could not be saved
+    // ("Cannot create a temporary settings file"): fall back to the user's config folder.
+    if (access(".", W_OK) != 0) {
+        const char *base = getenv("XDG_CONFIG_HOME");
+        char dir[900];
+        if (base && *base) {
+            snprintf(dir, sizeof dir, "%s/MHGURecomp", base);
+        } else if ((base = getenv("HOME")) && *base) {
+            snprintf(dir, sizeof dir, "%s/.config/MHGURecomp", base);
+        } else {
+            snprintf(buf, size, "mhgurecomp.ini");
+            return;
+        }
+        mkdir(dir, 0755);
+        snprintf(buf, size, "%s/mhgurecomp.ini", dir);
+        return;
+    }
+    snprintf(buf, size, "mhgurecomp.ini");
 }
 
 // lower case, spaces and '_' / '-' removed: "Borderless Window" == "borderlesswindow"
@@ -865,10 +1077,10 @@ float camera_aspect(float a) {
 // The vertical field of view (radians) a camera of this aspect gets (tools/gen.py PATCHES: the three callers of the
 // perspective matrix that load a camera's). One made for the screen (its 16:9 aspect replaced with g_render_aspect)
 // gets the FOV factor and, on a picture narrower than 16:9 (16:10), the height that keeps 16:9's width (Vert+): more
-// above and below instead of less to the sides. Other cameras keep their own. (A picture is a whole number of pixels:
-// a camera made from its size has an aspect within rounding of g_render_aspect, 1918x1050 for 1.828, not equal to it;
-// a small picture, 426x118 for 3.578 with FSR Ultra Performance at 1280x720, is further off, so its size counts too.)
+// above and below instead of less to the sides. Other cameras keep their own.
 float camera_fovy(float fovy, float aspect) {
+    // (a small 3D picture's size is rounded to whole pixels: its shape can be 0.9% off the screen's - FSR Ultra
+    // Performance at 1280x720 is 426x118 - and that camera is still the screen's; 0.5% covers the rounding)
     if (fabsf(aspect / g_render_aspect - 1.0f) > 0.005f && aspect != (float)g_render_size[0] / (float)g_render_size[1])
         return fovy;
     fovy *= config_live_fov();
@@ -905,18 +1117,12 @@ static bool parse_aspect(const char *v, float *out) {
 #define ERR_ASPECT "Aspect ratio must be Auto or between 0.5 and 10."
 #define ERR_VIEW "FOV must be 0.5-2.0 and mouse sensitivity 0.1-10."
 #define ERR_MISC "Invalid frame cap, anti-aliasing, controller, HUD or volume setting."
+#define ERR_COMBO_NAME "Invalid combined button name (one line, no ';' or '#')."
 #define ERR_TOGGLE "Invalid On/Off value."
-#define ERR_FSR "Invalid FSR quality, sharpness or reactive mask."
-#define ERR_UPSCALER "Invalid upscaler method."
+#define ERR_FSR "Invalid FSR quality, provider, sharpness or reactive mask."
 #define ERR_NET "Invalid port or Join address list (no newlines, ';' or '#')."
 #define ERR_SERVER "Invalid hub server or matchmaking key (no newlines, ';' or '#')."
-#define ERR_CROSSPLAY "Invalid emulator crossplay address, name or password (no newlines, ';' or '#')."
-#define ERR_FOLDER "Invalid save folder (one line, no ';' or '#')."
-#define ERR_BACKUPS "Backups to keep must be 1-100."
-#define ERR_BACKUP_FOLDER "Invalid backup folder (one line, no ';' or '#')."
-#define ERR_GAME_FOLDER "Invalid game files folder (one line, no ';' or '#')."
-#define ERR_PANELS "Invalid bottom screen panel list (one line, no ';' or '#')."
-#define ERR_WALLPAPER "Invalid wallpaper file name (one line, no ';' or '#')."
+#define ERR_XP "Invalid crossplay port, server, room name or password (no newlines, ';' or '#')."
 #define ERR_HP "HP factors must be 0.5-10."
 #define ERR_VILLAGE "Invalid village HP or quest override count."
 #define ERR_MOUSE "Mouse sensitivity must be 0.1-10 and smoothing 0-0.9."
@@ -926,8 +1132,14 @@ static bool parse_aspect(const char *v, float *out) {
 #define ERR_LANGUAGE "Invalid menu language."
 #define ERR_UPDATES "Invalid update setting."
 #define ERR_DRAW "Draw distance must be 0-10 (0: no limit)."
-#define ERR_KEYS "Invalid keybind."
 #define ERR_HDR "Invalid HDR setting."
+#define ERR_KEYS "Invalid keybind."
+#define ERR_FOLDER "Invalid save folder (one line, no ';' or '#')."
+#define ERR_BACKUPS "Backups to keep must be 1-100."
+#define ERR_BACKUP_FOLDER "Invalid backup folder (one line, no ';' or '#')."
+#define ERR_GAME_FOLDER "Invalid game files folder (one line, no ';' or '#')."
+#define ERR_PANELS "Invalid bottom screen panel list (one line, no ';' or '#')."
+#define ERR_WALLPAPER "Invalid wallpaper file name (one line, no ';' or '#')."
 #define F(x) offsetof(Config, x)
 #define ON_OFF(section, key, field, restart) {section, key, SET_BOOL, F(field), 0, 0, 0, NULL, NULL, restart, ERR_TOGGLE}
 #define KEYS(key, bind) {"Keybinds", key, SET_KEYS, F(binds[bind]), 0, 0, 0, NULL, NULL, false, ERR_KEYS}
@@ -938,15 +1150,18 @@ const ConfigSetting g_settings[] = {
      "Windowed|window,Fullscreen|exclusive|exclusivefullscreen,Borderless|borderless*", NULL, true, ERR_SIZE},
     {"Display", "Resolution", SET_SIZE, F(width), F(height), 0, 0, "Desktop|auto", NULL, true, ERR_SIZE},
     {"Display", "RenderResolution", SET_SIZE, F(render_w), F(render_h), 0, 0, "Auto", NULL, true, ERR_SIZE},
+    {"Display", "RenderScale", SET_INT, F(render_scale), 0, 10, 100, NULL, NULL, true, ERR_SIZE},
+    {"Display", "HUDSize", SET_INT, F(hud_size), 0, 60, 100, NULL, NULL, false, ERR_SIZE},
     {"Display", "AspectRatio", SET_ASPECT, F(aspect_ratio), 0, 0.5f, 10.0f, NULL, NULL, true, ERR_ASPECT},
     {"Display", "FOV", SET_FLOAT, F(fov), 0, 0.5f, 2.0f, NULL, NULL, false, ERR_VIEW},
     {"Display", "UIAnchor", SET_CHOICE, F(ui_anchor), 0, 0, 0, "Center|1|16:9,21:9|2,32:9|3,Edges", anchor_values, true,
      ERR_MISC},
+    ON_OFF("Display", "FillScreen", fill_screen, true),
     {"Anti-aliasing", "MSAA", SET_CHOICE, F(msaa), 0, 0, 0, "Off|none|0|1|1x,2x|2,4x|4,8x|8", msaa_values, false, ERR_MISC},
     ON_OFF("Anti-aliasing", "FXAA", fxaa, false),
     {"Anti-aliasing", "FXAAMode", SET_CHOICE, F(fxaa_mode), 0, 0, 0, "Original,3_11", NULL, false, ERR_MISC},
     ON_OFF("Upscaler", "FSR", fsr, true),
-    {"Upscaler", "Method", SET_CHOICE, F(upscaler_method), 0, 0, 0, "FSR3|fsr|fsr3,SGSR2|sgsr2", NULL, true, ERR_UPSCALER},
+    {"Upscaler", "Upscaler", SET_CHOICE, F(fsr_upscaler), 0, 0, 0, "FSR3|fsr3.1|3,FSR4|4", NULL, true, ERR_FSR},
     {"Upscaler", "FSRQuality", SET_CHOICE, F(fsr_quality), 0, 0, 0,
      "NativeAA|native|aa,Quality,Balanced,Performance,UltraPerformance|ultraperf", NULL, true, ERR_FSR},
     {"Upscaler", "Sharpness", SET_FLOAT, F(fsr_sharpness), 0, 0.0f, 1.0f, NULL, NULL, false, ERR_FSR},
@@ -956,9 +1171,10 @@ const ConfigSetting g_settings[] = {
     {"Graphics", "DrawDistance", SET_FLOAT, F(draw_distance), 0, 0.0f, 10.0f, NULL, NULL, false, ERR_DRAW},
     {"Graphics", "AnisotropicFiltering|Anisotropy|AF", SET_CHOICE, F(aniso), 0, 0, 0, "Off|none|0|1|1x,2x|2,4x|4,8x|8,16x|16",
      aniso_values, false, ERR_MISC},
+    {"Performance", "StatsX", SET_FLOAT, F(stats_x), 0, 0.0f, 1.0f, NULL, NULL, false, ERR_MISC},
+    {"Performance", "StatsY", SET_FLOAT, F(stats_y), 0, 0.0f, 1.0f, NULL, NULL, false, ERR_MISC},
     ON_OFF("Graphics", "SmoothGradients", smooth_gradients, false),
     ON_OFF("Graphics", "FixKerning", fix_kerning, false),
-    ON_OFF("Graphics", "FixWalkCycle", fix_walk_cycle, true),
     ON_OFF("Graphics", "BoldText", bold_text, false),
     ON_OFF("HDR", "HDR", hdr, false),
     {"HDR", "PeakBrightness", SET_FLOAT, F(hdr_peak), 0, 80.0f, 10000.0f, NULL, NULL, false, ERR_HDR},
@@ -977,28 +1193,33 @@ const ConfigSetting g_settings[] = {
     ON_OFF("HDR", "UnclampedScene", hdr_scene, false),
     ON_OFF("HDR", "Analysis", hdr_analysis, false),
     {"HDR", "HDRFormat", SET_CHOICE, F(hdr_format), 0, 0, 0, "Auto,HDR10|pq,scRGB|fp16", NULL, false, ERR_HDR},
+    {"Performance", "FPS|FrameRate", SET_INT, F(fps), 0, 30, 240, NULL, NULL, false, ERR_MISC},
     ON_OFF("Performance", "ShowFPS", show_fps, false),
     {"Performance", "ShowBattery", SET_CHOICE, F(show_battery), 0, 0, 0, "Off,WithFPS,ByItself", NULL, false, ERR_MISC},
-    {"Performance", "ShowTemperature", SET_CHOICE, F(show_temperature), 0, 0, 0, "Off,Celsius|C,Fahrenheit|F", NULL, false, ERR_MISC},
-    {"Performance", "FPS|FrameRate", SET_INT, F(fps), 0, 30, 240, NULL, NULL, false, ERR_MISC},
     ON_OFF("Performance", "VSync", vsync, false),
     ON_OFF("Performance", "ShaderPrewarm", shader_prewarm, true),
+    {"Performance", "LowEnd", SET_CHOICE, F(low_end), 0, 0, 0, "Off|false|no|0,On|true|yes|1,Toaster|tostadora|2,Brick|ladrillo|3", NULL, true,
+     ERR_MISC},
+    ON_OFF("Performance", "ShadowsOn", shadows, false),
+    ON_OFF("Performance", "GrassOn", draw_grass, false),
+    {"Graphics", "UpscaleFilter", SET_CHOICE, F(upscale_filter), 0, 0, 0, "Smooth|linear|0,Sharp|nearest|1", NULL, false, ERR_MISC},
+    ON_OFF("Performance", "Effects", effects, false),
+    ON_OFF("Graphics", "FullTextures", full_textures, true),
+    ON_OFF("Performance", "BloomOn", bloom, false),
+    {"Performance", "AdrenoFix", SET_CHOICE, F(adreno_fix), 0, 0, 0, "Auto,Off", NULL, true, ERR_MISC},
+    ON_OFF("Performance", "ShowStats", show_stats, false),
     ON_OFF("Performance", "LoadingIndicator", loading_indicator, true),  // (ini only: not in the settings menu)
-    ON_OFF("Performance", "JIT", jit, true),
     {"Controls", "FaceButtons", SET_CHOICE, F(face_buttons), 0, 0, 0, "Position|positional|nintendo,Label|labels|xbox",
      NULL, false, ERR_MISC},
-    {"Controls", "LeftStickDeadzone", SET_INT, F(stick_deadzone[0]), 0, 0, 90, NULL, NULL, false, ERR_MISC},
-    {"Controls", "RightStickDeadzone", SET_INT, F(stick_deadzone[1]), 0, 0, 90, NULL, NULL, false, ERR_MISC},
-    {"Controls", "Controller", SET_TEXT, F(controller), sizeof g_config.controller, 0, 0, NULL, NULL, false, ERR_MISC},
     {"Controls", "MenuConfirm", SET_CHOICE, F(menu_confirm), 0, 0, 0, "Original,South,East", NULL, false, ERR_CONFIRM},
     ON_OFF("Controls", "BackgroundInput", background_input, false),
     ON_OFF("Controls", "KeyboardPrompts", kbm_prompts, false),
+    {"Controls", "PromptIcons", SET_CHOICE, F(prompt_icons), 0, 0, 0, "Switch,Xbox,PlayStation", NULL, false, ERR_ICONS},
     ON_OFF("Controls", "MenuChord", menu_chord, false),
     ON_OFF("Controls", "TitleBackExit", title_back_exit, false),
     {"Controls", "ComboInputWindow", SET_CHOICE, F(combo_window), 0, 0, 0, "Lenient,Strict", NULL, false, ERR_MISC},
     {"Controls", "ChatKey", SET_TEXT, F(chat_key), sizeof g_config.chat_key, 0, 0, NULL, NULL, false, ERR_MISC},
     {"Controls", "PauseKey", SET_TEXT, F(pause_key), sizeof g_config.pause_key, 0, 0, NULL, NULL, false, ERR_MISC},
-    {"Controls", "ForgeMenuKey", SET_TEXT, F(forge_key), sizeof g_config.forge_key, 0, 0, NULL, NULL, false, ERR_MISC},
     {"Mouse", "MouseSensitivity", SET_FLOAT, F(mouse_sensitivity), 0, 0.1f, 10.0f, NULL, NULL, false, ERR_VIEW},
     {"Mouse", "MouseSensitivityY", SET_FLOAT, F(mouse_sensitivity_y), 0, 0.1f, 10.0f, NULL, NULL, false, ERR_MOUSE},
     ON_OFF("Mouse", "MouseInvertY", mouse_invert_y, false),
@@ -1006,6 +1227,71 @@ const ConfigSetting g_settings[] = {
     {"Mouse", "MouseCapture", SET_CHOICE, F(mouse_capture), 0, 0, 0, "Click,Hunt", NULL, false, ERR_MISC},
     ON_OFF("Mouse", "MenuMouse", menu_mouse, false),
     ON_OFF("Mouse", "MouseInput", mouse_input, false),
+    ON_OFF("Controls", "PhoneRumble", phone_rumble, false),
+    ON_OFF("Controls", "LockOn", lock_on, false),
+    ON_OFF("Controls", "PersistentLockOn", persistent_lock_on, false),
+    {"Touch", "Controls", SET_CHOICE, F(touch_controls), 0, 0, 0, "Auto,On,Off", NULL, false, ERR_MISC},
+    {"Touch", "MoveHUD", SET_CHOICE, F(touch_hud), 0, 0, 0, "Off,On", NULL, false, ERR_MISC},
+    ON_OFF("Touch", "SimpleHeavy", simple_touch_enabled[0], false),
+    ON_OFF("Touch", "SimpleLight", simple_touch_enabled[1], false),
+    ON_OFF("Touch", "SimpleBow", simple_touch_enabled[2], false),
+    ON_OFF("Touch", "SimpleProwlerRanged", simple_touch_enabled[3], false),
+    ON_OFF("Touch", "ComboSimultaneous", touch_combo_simultaneous, false),
+    {"Touch", "SimpleHeavyDelay", SET_INT, F(simple_touch_delay[0]), 0, 0, 500, NULL, NULL, false, ERR_MISC},
+    {"Touch", "SimpleLightDelay", SET_INT, F(simple_touch_delay[1]), 0, 0, 500, NULL, NULL, false, ERR_MISC},
+    {"Touch", "SimpleBowDelay", SET_INT, F(simple_touch_delay[2]), 0, 0, 500, NULL, NULL, false, ERR_MISC},
+    {"Touch", "SimpleProwlerRangedDelay", SET_INT, F(simple_touch_delay[3]), 0, 0, 500, NULL, NULL, false, ERR_MISC},
+    {"Touch", "SimpleHeavyDistance", SET_INT, F(simple_touch_distance[0]), 0, 0, 100, NULL, NULL, false, ERR_MISC},
+    {"Touch", "SimpleLightDistance", SET_INT, F(simple_touch_distance[1]), 0, 0, 100, NULL, NULL, false, ERR_MISC},
+    {"Touch", "SimpleBowDistance", SET_INT, F(simple_touch_distance[2]), 0, 0, 100, NULL, NULL, false, ERR_MISC},
+    {"Touch", "SimpleProwlerRangedDistance", SET_INT, F(simple_touch_distance[3]), 0, 0, 100, NULL, NULL, false, ERR_MISC},
+    ON_OFF("Touch", "AutoR", touch_auto_r, false),
+    ON_OFF("Touch", "FloatingStick", touch_floating, false),
+    ON_OFF("Touch", "ShowAttacks", touch_show[TB_ATTACKS], false),
+    ON_OFF("Touch", "ShowDodge", touch_show[TB_DODGE], false),
+    ON_OFF("Touch", "ShowGuard", touch_show[TB_GUARD], false),
+    ON_OFF("Touch", "ShowSheathe", touch_show[TB_SHEATHE], false),
+    ON_OFF("Touch", "ShowPlus", touch_show[TB_PLUS], false),
+    ON_OFF("Touch", "ShowMinus", touch_show[TB_MINUS], false),
+    ON_OFF("Touch", "ShowDpad", touch_show[TB_DPAD], false),
+    ON_OFF("Touch", "ShowL", touch_show[TB_L], false),
+    ON_OFF("Touch", "ShowZL", touch_show[TB_ZL], false),
+    ON_OFF("Touch", "ShowZR", touch_show[TB_ZR], false),
+    ON_OFF("Touch", "ShowMenuZL", touch_show[TB_MENU_ZL], false),
+    ON_OFF("Touch", "ShowMenuZR", touch_show[TB_MENU_ZR], false),
+    ON_OFF("Touch", "ShowL3", touch_show[TB_L3], false),
+    ON_OFF("Touch", "ShowR3", touch_show[TB_R3], false),
+    ON_OFF("Touch", "ShowStick", touch_show[TB_STICK], false),
+    ON_OFF("Touch", "ShowRanged", touch_show[TB_RANGED], false),
+    ON_OFF("Touch", "ShowFire", touch_show[TB_FIRE], false),
+    ON_OFF("Touch", "ShowSecond", touch_show[TB_SECOND], false),
+    ON_OFF("Touch", "ShowAim", touch_show[TB_AIM], false),
+    ON_OFF("Touch", "ShowRangedSpecial", touch_show[TB_RSPECIAL], false),
+    ON_OFF("Touch", "ShowAmmo", touch_show[TB_AMMO], false),
+    ON_OFF("Touch", "ShowItemArrows", touch_show[TB_ITEM_ARROWS], false),
+#define COMBO(n) {"Touch", "Combo" #n, SET_TEXT, F(touch_combo[n - 1]), sizeof g_config.touch_combo[0], 0, 0, NULL, NULL, false, ERR_MISC}, \
+    {"Touch", "Combo" #n "Pad", SET_CHOICE, F(touch_combo_pad[n - 1]), 0, 0, 0, \
+     "None,L3,R3,Minus,Guide,Misc,Paddle1,Paddle2,Paddle3,Paddle4,Touchpad", NULL, false, ERR_MISC}, \
+    {"Touch", "Combo" #n "Name", SET_TEXT, F(touch_combo_name[n - 1]), sizeof g_config.touch_combo_name[0], 0, 0, NULL, NULL, false, ERR_COMBO_NAME}
+    COMBO(1), COMBO(2), COMBO(3), COMBO(4), COMBO(5), COMBO(6),
+#define WEAPON_COMBO(profile, name, n) {"Touch", name "Combo" #n, SET_TEXT, F(touch_weapon_combo[profile][n - 1]), sizeof g_config.touch_weapon_combo[0][0], 0, 0, NULL, NULL, false, ERR_MISC}, \
+    {"Touch", name "Combo" #n "Pad", SET_CHOICE, F(touch_weapon_combo_pad[profile][n - 1]), 0, 0, 0, \
+     "None,L3,R3,Minus,Guide,Misc,Paddle1,Paddle2,Paddle3,Paddle4,Touchpad", NULL, false, ERR_MISC}
+#define WEAPON_COMBOS(profile, name) WEAPON_COMBO(profile, name, 1), WEAPON_COMBO(profile, name, 2), \
+    WEAPON_COMBO(profile, name, 3), WEAPON_COMBO(profile, name, 4), WEAPON_COMBO(profile, name, 5), WEAPON_COMBO(profile, name, 6)
+    WEAPON_COMBOS(0, "GreatSword"), WEAPON_COMBOS(1, "SwordShield"), WEAPON_COMBOS(2, "Hammer"),
+    WEAPON_COMBOS(3, "Lance"), WEAPON_COMBOS(4, "HeavyBowgun"), WEAPON_COMBOS(5, "LightBowgun"),
+    WEAPON_COMBOS(6, "LongSword"), WEAPON_COMBOS(7, "SwitchAxe"), WEAPON_COMBOS(8, "Gunlance"),
+    WEAPON_COMBOS(9, "Bow"), WEAPON_COMBOS(10, "DualBlades"), WEAPON_COMBOS(11, "HuntingHorn"),
+    WEAPON_COMBOS(12, "InsectGlaive"), WEAPON_COMBOS(13, "ChargeBlade"), WEAPON_COMBOS(14, "Prowler"),
+    WEAPON_COMBOS(15, "Melee1"), WEAPON_COMBOS(16, "Melee2"), WEAPON_COMBOS(17, "Melee3"),
+    WEAPON_COMBOS(18, "RangedLayout"),
+    WEAPON_COMBOS(TOUCH_UNIVERSAL_PROFILE, "Universal"),
+#undef WEAPON_COMBOS
+#undef WEAPON_COMBO
+    {"Touch", "CameraSpeed", SET_FLOAT, F(touch_camera), 0, 0.2f, 5.0f, NULL, NULL, false, ERR_VIEW},
+    {"Touch", "Opacity", SET_FLOAT, F(touch_opacity), 0, 0.2f, 1.0f, NULL, NULL, false, ERR_VIEW},
+    ON_OFF("Touch", "Vibration", touch_vibration, false),
     KEYS("MoveUp", BIND_MOVE_UP), KEYS("MoveDown", BIND_MOVE_DOWN), KEYS("MoveLeft", BIND_MOVE_LEFT),
     KEYS("MoveRight", BIND_MOVE_RIGHT), KEYS("Walk", BIND_WALK), KEYS("A", BIND_A), KEYS("B", BIND_B), KEYS("X", BIND_X),
     KEYS("Y", BIND_Y), KEYS("L", BIND_L), KEYS("R", BIND_R), KEYS("ZL", BIND_ZL), KEYS("ZR", BIND_ZR),
@@ -1020,7 +1306,6 @@ const ConfigSetting g_settings[] = {
     {"Dual Screen", "Panels", SET_TEXT, F(bottom_panels), sizeof g_config.bottom_panels, 0, 0, NULL, NULL, false, ERR_PANELS},
     {"Dual Screen", "Background", SET_CHOICE, F(bottom_background), 0, 0, 0, "Wallpaper,Dark,Black", NULL, false, ERR_MISC},
     {"Dual Screen", "Wallpaper", SET_TEXT, F(bottom_wallpaper), sizeof g_config.bottom_wallpaper, 0, 0, NULL, NULL, false, ERR_WALLPAPER},
-    {"Dual Screen", "Window", SET_CHOICE, F(bottom_window), 0, 0, 0, "FullScreen,Windowed|Window", NULL, false, ERR_MISC},
 #endif
     {"Multiplayer", "Join", SET_TEXT, F(ldn_join), sizeof g_config.ldn_join, 0, 0, NULL, NULL, false, ERR_NET},
     {"Multiplayer", "Server", SET_TEXT, F(ldn_server), sizeof g_config.ldn_server, 0, 0, NULL, NULL, false, ERR_SERVER},
@@ -1029,6 +1314,15 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Multiplayer", "FriendRequests", ldn_friend_requests, false),
     ON_OFF("Multiplayer", "FriendOnlineNotices", ldn_friend_online_notices, false),
     ON_OFF("Multiplayer", "FriendHubNotices", ldn_friend_hub_notices, false),
+    {"Multiplayer", "RyuServers", SET_TEXT, F(ryu_servers), sizeof g_config.ryu_servers, 0, 0, NULL, NULL, false, ERR_XP},
+    ON_OFF("Multiplayer", "RyuHost", ryu_host, false),
+    {"Multiplayer", "RyuPort", SET_INT, F(ryu_port), 0, 1, 65535, NULL, NULL, false, ERR_XP},
+    {"Multiplayer", "RyuPassword", SET_TEXT, F(ryu_password), sizeof g_config.ryu_password, 0, 0, NULL, NULL, false, ERR_XP},
+    {"Multiplayer", "RoomServer", SET_TEXT, F(room_server), sizeof g_config.room_server, 0, 0, NULL, NULL, false, ERR_XP},
+    ON_OFF("Multiplayer", "RoomHost", room_host, false),
+    {"Multiplayer", "RoomPort", SET_INT, F(room_port), 0, 1, 65535, NULL, NULL, false, ERR_XP},
+    {"Multiplayer", "RoomName", SET_TEXT, F(room_name), sizeof g_config.room_name, 0, 0, NULL, NULL, false, ERR_XP},
+    {"Multiplayer", "RoomPassword", SET_TEXT, F(room_password), sizeof g_config.room_password, 0, 0, NULL, NULL, false, ERR_XP},
     ON_OFF("Multiplayer", "SyncSmallMonsters", sync_small_monsters, false),
     ON_OFF("Multiplayer", "LagCompensation", lag_compensation, false),
     ON_OFF("Multiplayer", "ShareUrgentCredit", share_urgent, false),
@@ -1038,20 +1332,8 @@ const ConfigSetting g_settings[] = {
     {"Monster HP", "3Players|3Player", SET_FACTOR, F(hp.scale[2]), 0, HP_SCALE_MIN, HP_SCALE_MAX, NULL, NULL, false, ERR_HP},
     {"Monster HP", "4Players|4Player", SET_FACTOR, F(hp.scale[3]), 0, HP_SCALE_MIN, HP_SCALE_MAX, NULL, NULL, false, ERR_HP},
     ON_OFF("Village Quests", "VillageQuestsInHub", village_in_hub, false),
-    {"Village Quests", "HubHP", SET_FACTOR, F(hp.village), 0, HP_VILLAGE_MIN, HP_SCALE_MAX, NULL, NULL, false, ERR_VILLAGE},
     ON_OFF("Quest Rewards", "HoldASend", quest_hold_send, false),
-    // (crossplay: runtime/net reads these from g_config, so a change takes effect at the next start)
-    {"Multiplayer", "RyuServers", SET_TEXT, F(ldn_ryu_servers), sizeof g_config.ldn_ryu_servers, 0, 0, NULL, NULL, true, ERR_CROSSPLAY},
-    {"Multiplayer", "RyuHost", SET_TEXT, F(ldn_ryu_host), sizeof g_config.ldn_ryu_host, 0, 0, NULL, NULL, true, ERR_CROSSPLAY},
-    {"Multiplayer", "RyuPassphrase", SET_TEXT, F(ldn_ryu_pass), sizeof g_config.ldn_ryu_pass, 0, 0, NULL, NULL, true, ERR_CROSSPLAY},
-    {"Multiplayer", "RoomServer", SET_TEXT, F(ldn_room_server), sizeof g_config.ldn_room_server, 0, 0, NULL, NULL, true, ERR_CROSSPLAY},
-    {"Multiplayer", "RoomPassword", SET_TEXT, F(ldn_room_pass), sizeof g_config.ldn_room_pass, 0, 0, NULL, NULL, true, ERR_CROSSPLAY},
-    {"Multiplayer", "RoomName", SET_TEXT, F(ldn_room_nick), sizeof g_config.ldn_room_nick, 0, 0, NULL, NULL, true, ERR_CROSSPLAY},
-    ON_OFF("Multiplayer", "RoomHost", ldn_room_host, true),
-    ON_OFF("Multiplayer", "RyuServe", ldn_ryu_serve, true),
-    {"Multiplayer", "RyuServePort", SET_INT, F(ldn_ryu_serve_port), 0, 0, 65535, NULL, NULL, true, ERR_NET},
-    ON_OFF("Multiplayer", "RoomServe", ldn_room_serve, true),
-    {"Multiplayer", "RoomServePort", SET_INT, F(ldn_room_serve_port), 0, 0, 65535, NULL, NULL, true, ERR_NET},
+    {"Village Quests", "HubHP", SET_FACTOR, F(hp.village), 0, HP_VILLAGE_MIN, HP_SCALE_MAX, NULL, NULL, false, ERR_VILLAGE},
     ON_OFF("Discord", "RichPresence", discord, false),
     ON_OFF("Discord", "ShowHunter", discord_hunter, false),
     ON_OFF("Bonus Content", "BonusContent", bonus_content, false),
@@ -1059,8 +1341,16 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Audio", "MuteInBackground", mute_in_background, false),
     {"Audio", "Output", SET_CHOICE, F(audio_output), 0, 0, 0, "Stereo|2.0,5.1|surround|5.1surround", NULL, false, ERR_MISC},
     {"Audio", "Device", SET_TEXT, F(audio_device), sizeof g_config.audio_device, 0, 0, NULL, NULL, false, ERR_MISC},
+    ON_OFF("Audio", "Reverb", reverb, false),
+    {"Voice", "VoiceChat", SET_CHOICE, F(voice_mode), 0, 0, 0, "Off,Always,PushToTalk|ptt|push",
+     NULL, false, ERR_MISC},
+    {"Voice", "MicVolume", SET_INT, F(mic_volume), 0, 0, 100, NULL, NULL, false, ERR_MISC},
+    {"Voice", "VoiceVolume", SET_INT, F(voice_volume), 0, 0, 100, NULL, NULL, false, ERR_MISC},
+    {"Voice", "NoiseSuppression", SET_BOOL, F(noise_suppression), 0, 0, 0, NULL, NULL, false, ERR_MISC},
+    ON_OFF("Application", "PauseInBackground", pause_background, false),
     ON_OFF("Application", "ConfirmExit", confirm_exit, false),
-    {"Application", "Language", SET_CHOICE, F(language), 0, 0, 0, "English|en,Spanish|es,中文|zh|chinese,한국어|ko|korean", NULL, false, ERR_LANGUAGE},
+    {"Application", "Language", SET_CHOICE, F(language), 0, 0, 0,
+     "English|en,Spanish|es,Simplified Chinese|zh-CN|zh-Hans|Chinese|zh|中文", NULL, false, ERR_LANGUAGE},
     {"Application", "ButtonIcons", SET_CHOICE, F(button_icons), 0, 0, 0, "Xbox,Switch,PlayStation", NULL, false, ERR_ICONS},
     {"Application", "Theme", SET_CHOICE, F(menu_theme), 0, 0, 0, "Gold,Blue,Hunter", NULL, false, ERR_MISC},
     {"Application", "MenuScale", SET_INT, F(menu_scale), 0, 50, 200, NULL, NULL, false, ERR_SCALE},
@@ -1193,14 +1483,14 @@ bool config_parse(const ConfigSetting *s, const char *value, Config *c) {
     switch (s->kind) {
     case SET_BOOL: return parse_bool(v, field_int(c, s->field));
     case SET_INT: {
-        double d = strtod(v, &end);
-        if (end == v || *end || !(d >= s->min && d <= s->max)) return false;
+        double d = strtod(value, &end);
+        if (end == value || end[strspn(end, " \t\r\n")] || !(d >= s->min && d <= s->max)) return false;
         *field_int(c, s->field) = (int)d;
         return true;
     }
     case SET_FLOAT: {
-        float x = strtof(v, &end);
-        if (end == v || *end || !(x >= s->min && x <= s->max)) return false;
+        float x = strtof(value, &end);
+        if (end == value || end[strspn(end, " \t\r\n")] || !(x >= s->min && x <= s->max)) return false;
         *field_float(s, c) = x;
         return true;
     }
@@ -1220,7 +1510,10 @@ bool config_parse(const ConfigSetting *s, const char *value, Config *c) {
         return parse_size(v, field_int(c, s->field), field_int(c, s->field2));
     case SET_ASPECT: return parse_aspect(v, field_float(s, c));
     case SET_TEXT:  // (as written: host names keep their dashes)
-        snprintf((char *)c + s->field, s->field2, "%s", value);
+        if (s->field >= offsetof(Config, touch_combo_name) &&
+            s->field < offsetof(Config, touch_combo_name) + sizeof c->touch_combo_name)
+            SDL_utf8strlcpy((char *)c + s->field, value, s->field2);
+        else snprintf((char *)c + s->field, s->field2, "%s", value);
         return true;
     case SET_KEYS: return config_parse_keys(value, field_int(c, s->field));
     }
@@ -1378,6 +1671,28 @@ bool config_help(const char *key, char *buf, size_t size) {
 
 static int desktop_w, desktop_h;
 static bool render_auto = true;
+static bool g_shadows_set, g_bloom_set;  // (the file says Shadows / Bloom: an older one doesn't, and LowEnd then takes them off)
+static bool touch_weapon_combo_seen[TOUCH_LAYOUT_PROFILES][TOUCH_COMBOS];
+static bool touch_weapon_combo_pad_seen[TOUCH_LAYOUT_PROFILES][TOUCH_COMBOS];
+static const char *const TOUCH_LAYOUT_NAMES[TOUCH_LAYOUT_PROFILES] = {
+    "greatsword", "swordshield", "hammer", "lance", "heavybowgun", "lightbowgun", "longsword", "switchaxe",
+    "gunlance", "bow", "dualblades", "huntinghorn", "insectglaive", "chargeblade", "prowler", "melee1", "melee2",
+    "melee3", "rangedlayout", "universal"
+};
+
+static int touch_combo_profile(const char *key, int *index, bool *pad) {
+    for (int profile = 0; profile < TOUCH_LAYOUT_PROFILES; profile++) {
+        size_t n = strlen(TOUCH_LAYOUT_NAMES[profile]);
+        const char *combo = key + n;
+        if (!strncmp(key, TOUCH_LAYOUT_NAMES[profile], n) && !strncmp(combo, "combo", 5) &&
+            combo[5] >= '1' && combo[5] <= '6' && (!combo[6] || !strcmp(combo + 6, "pad"))) {
+            *index = combo[5] - '1';
+            *pad = combo[6] != 0;
+            return profile;
+        }
+    }
+    return -1;
+}
 
 static void set_key(const char *key, char *val, int line) {
     char k[64], v[256];
@@ -1385,6 +1700,13 @@ static void set_key(const char *key, char *val, int line) {
     snprintf(v, sizeof v, "%s", val);
     squash(k);
     squash(v);
+    int combo_index;
+    bool combo_pad;
+    int profile = touch_combo_profile(k, &combo_index, &combo_pad);
+    if (profile >= 0) {
+        if (combo_pad) touch_weapon_combo_pad_seen[profile][combo_index] = true;
+        else touch_weapon_combo_seen[profile][combo_index] = true;
+    }
     if (!strncmp(k, "quest", 5) && isdigit((unsigned char)k[5])) {  // [Monster HP] Quest<number> = factors
         HpScale *h = &g_config.hp;
         char *end;
@@ -1405,6 +1727,8 @@ static void set_key(const char *key, char *val, int line) {
     }
     const ConfigSetting *s = config_setting(key);
     if (!s) { LOG("[config] line %d: unknown setting \"%s\" (ignored)\n", line, key); return; }
+    if (s->field == offsetof(Config, shadows)) g_shadows_set = true;
+    if (s->field == offsetof(Config, bloom)) g_bloom_set = true;
     if (!config_parse(s, val, &g_config))
         LOG("[config] line %d: \"%s\" is not a value %s takes; using the default\n", line, val, key);
 }
@@ -1477,26 +1801,9 @@ static void migrate_hdr_scene(const char *path) {
 }
 #endif
 
-// The settings menu's language for a new player (no mhgurecomp.ini yet): the first of the system's preferred languages
-// the menu has (Chinese for every zh locale: the translation is Simplified Chinese, closer to Traditional than English
-// is), else English. A saved Language always stays. MHGU_LOCALE=<language[-country]> (debug) stands for the system's.
-static int system_language(void) {
-    static const char *const codes[] = {"en", "es", "zh", "ko"};  // (the indices of [Application] Language)
-    const char *env = getenv("MHGU_LOCALE");
-    int count = 0, language = 0;
-    SDL_Locale **locales = env ? NULL : SDL_GetPreferredLocales(&count);
-    for (int i = 0; env ? i < 1 : i < count; i++) {
-        const char *code = env ? env : locales[i]->language;
-        int found = -1;
-        for (int l = 0; l < 4; l++)
-            if (!strncasecmp(code, codes[l], 2) && !isalpha((unsigned char)code[2])) found = l;
-        if (found >= 0) { language = found; break; }
-    }
-    SDL_free(locales);
-    return language;
-}
-
 void config_load(void) {
+    memset(touch_weapon_combo_seen, 0, sizeof touch_weapon_combo_seen);
+    memset(touch_weapon_combo_pad_seen, 0, sizeof touch_weapon_combo_pad_seen);
     char path[1100];
     config_path(path, sizeof path);
 #ifdef __ANDROID__
@@ -1504,20 +1811,34 @@ void config_load(void) {
 #endif
     FILE *f = fopen(path, "r");
     if (!f) {
-        // (DEFAULT_INI, with the system's language in place of English when the menu has it)
-        static const char *const names[] = {"English", "Spanish", "中文", "한국어"}, line[] = "\nLanguage = English\n";
-        g_config.language = system_language();
-        const char *at = strstr(DEFAULT_INI, line);
         FILE *o = fopen(path, "w");
-        if (o && at) {
-            fprintf(o, "%.*s\nLanguage = %s\n%s", (int)(at - DEFAULT_INI), DEFAULT_INI, names[g_config.language],
-                    at + strlen(line));
+        const char *ini = DEFAULT_INI, *lang = NULL, *language_name = NULL;
+        int detected_language = 0;
+#ifdef __ANDROID__
+        // (a phone set to Spanish or Chinese: the settings menu in that language from the start)
+        int nloc = 0;
+        SDL_Locale **loc = SDL_GetPreferredLocales(&nloc);
+        bool spanish = loc && nloc > 0 && loc[0]->language && !SDL_strncasecmp(loc[0]->language, "es", 2);
+        bool chinese = loc && nloc > 0 && loc[0]->language && !SDL_strncasecmp(loc[0]->language, "zh", 2);
+        SDL_free(loc);
+        if (spanish) language_name = "Spanish", detected_language = 1;
+        else if (chinese) language_name = "Simplified Chinese", detected_language = 2;
+        if (language_name) lang = strstr(ini, "Language = English\n");
+#endif
+        if (o && lang) {
+            fwrite(ini, 1, (size_t)(lang - ini), o);
+            fprintf(o, "Language = %s\n", language_name);
+            fputs(lang + strlen("Language = English\n"), o);
+            fclose(o);
+            g_config.language = detected_language;
+            LOG("[config] wrote the default settings to %s (localized to the system language)\n", path);
         } else if (o) {
-            fputs(DEFAULT_INI, o);
-            g_config.language = 0;  // (what the file says)
+            fputs(ini, o);
+            fclose(o);
+            LOG("[config] wrote the default settings to %s\n", path);
+        } else {
+            LOG("[config] %s is missing and could not be written; using the defaults\n", path);
         }
-        if (o) { fclose(o); LOG("[config] wrote the default settings to %s (menu language %s)\n", path, names[g_config.language]); }
-        else LOG("[config] %s is missing and could not be written; using the defaults\n", path);
     } else {
         char buf[512], seen[512] = "|";
         int line = 0;
@@ -1546,12 +1867,30 @@ void config_load(void) {
         append_missing_sections(path, seen);
     }
 
+    for (int profile = 0; profile < TOUCH_LAYOUT_PROFILES; profile++)
+        for (int i = 0; i < TOUCH_COMBOS; i++) {
+            if (!touch_weapon_combo_seen[profile][i])
+                memcpy(g_config.touch_weapon_combo[profile][i], g_config.touch_combo[i], sizeof g_config.touch_combo[i]);
+            if (!touch_weapon_combo_pad_seen[profile][i])
+                g_config.touch_weapon_combo_pad[profile][i] = g_config.touch_combo_pad[i];
+        }
+
+    // (a file of an older version, with LowEnd on and no Shadows: off, as the menu's Low-end mode now sets them)
+    if (f && !g_shadows_set && g_config.low_end) g_config.shadows = 0;
+    if (f && !g_bloom_set && g_config.low_end) g_config.bloom = 0;  // (LowEnd alone left the bloom out up to 0.1.6)
     // Keep Auto/Desktop and file values, rather than persisting temporary environment overrides.
     render_auto = !g_config.render_w;
     config_store_loaded(&g_config);
     const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    // (in pixels: on a scaled Wayland desktop, SDL's size is the logical one, 1280x800 at density 2 on a 2560x1600 screen)
-    desktop_w = dm ? (int)lround(dm->w * dm->pixel_density) : 1920, desktop_h = dm ? (int)lround(dm->h * dm->pixel_density) : 1080;
+    desktop_w = dm ? dm->w : 1920, desktop_h = dm ? dm->h : 1080;
+#if defined(__ANDROID__) || defined(__OHOS__)
+    // (the game is always landscape, but a phone that is locked or still upright says otherwise: the 3D picture and the
+    // HUD would be laid out for that shape, narrow, with black at the sides, until the next start)
+    if (desktop_h > desktop_w) {
+        int upright = desktop_w;
+        desktop_w = desktop_h, desktop_h = upright;
+    }
+#endif
     if (!g_config.width) g_config.width = desktop_w, g_config.height = desktop_h;
 
     const char *e = getenv("MHGU_WINDOW");
@@ -1563,7 +1902,6 @@ void config_load(void) {
     if ((e = getenv("MHGU_AF"))) g_config.aniso = atoi(e) >= 16 ? 16 : atoi(e) >= 8 ? 8 : atoi(e) >= 4 ? 4 : atoi(e) >= 2 ? 2 : 1;
     if ((e = getenv("MHGU_RT16"))) g_config.smooth_gradients = atoi(e) != 0;
     if ((e = getenv("MHGU_FIX_KERNING"))) g_config.fix_kerning = atoi(e) != 0;
-    if ((e = getenv("MHGU_FIX_WALK")) && *e) g_config.fix_walk_cycle = atoi(e) != 0;
     if ((e = getenv("MHGU_BOLD_TEXT"))) g_config.bold_text = atoi(e) != 0;
     if ((e = getenv("MHGU_HDR"))) g_config.hdr = atoi(e) != 0;
     if ((e = getenv("MHGU_BACKGROUND_INPUT"))) g_config.background_input = atoi(e) != 0;
@@ -1575,16 +1913,38 @@ void config_load(void) {
     if ((e = getenv("MHGU_LDN_SERVER"))) snprintf(g_config.ldn_server, sizeof g_config.ldn_server, "%s", e);
     if ((e = getenv("MHGU_LDN_KEY"))) snprintf(g_config.ldn_key, sizeof g_config.ldn_key, "%s", e);
     if ((e = getenv("MHGU_LDN_DIRECT"))) g_config.ldn_direct = atoi(e) != 0;
-    if ((e = getenv("MHGU_LDN_RYU"))) snprintf(g_config.ldn_ryu_servers, sizeof g_config.ldn_ryu_servers, "%s", e);
-    if ((e = getenv("MHGU_LDN_RYU_HOST"))) snprintf(g_config.ldn_ryu_host, sizeof g_config.ldn_ryu_host, "%s", e);
-    if ((e = getenv("MHGU_LDN_ROOM"))) snprintf(g_config.ldn_room_server, sizeof g_config.ldn_room_server, "%s", e);
+    static const struct { const char *env, *key; } crossplay_env[] = {
+        {"MHGU_RYU_SERVERS", "RyuServers"},
+        {"MHGU_RYU_HOST", "RyuHost"}, {"MHGU_RYU_PORT", "RyuPort"},
+        {"MHGU_RYU_PASSWORD", "RyuPassword"}, {"MHGU_ROOM_SERVER", "RoomServer"},
+        {"MHGU_ROOM_HOST", "RoomHost"}, {"MHGU_ROOM_PORT", "RoomPort"},
+        {"MHGU_ROOM_NAME", "RoomName"}, {"MHGU_ROOM_PASSWORD", "RoomPassword"}
+    };
+    for (unsigned i = 0; i < sizeof crossplay_env / sizeof *crossplay_env; ++i) {
+        const ConfigSetting *setting = config_setting(crossplay_env[i].key);
+        const char *value = getenv(crossplay_env[i].env);
+        if (!value) continue;
+        if (setting->kind == SET_BOOL && (!strcmp(value, "0") || !strcmp(value, "1")))
+            value = *value == '0' ? "Off" : "On";
+        if (setting->kind == SET_TEXT && strlen(value) >= setting->field2) continue;
+        Config candidate = g_config;
+        if (config_parse(setting, value, &candidate) && config_valid(setting, &candidate)) g_config = candidate;
+    }
     if ((e = getenv("MHGU_ASPECT"))) parse_aspect(e, &g_config.aspect_ratio);
     if ((e = getenv("MHGU_FOV")) && strtof(e, NULL) >= 0.5f && strtof(e, NULL) <= 2.0f) g_config.fov = strtof(e, NULL);
     if ((e = getenv("MHGU_UI_ANCHOR"))) config_parse(config_setting("UIAnchor"), e, &g_config);
     e = getenv("MHGU_RENDER");
     if (e && parse_size(e, &w, &h)) render_auto = false, g_config.render_w = w, g_config.render_h = h;
+    // (test runs, the device's own settings left as they are: MHGU_LOWEND=0|1|2 (Toaster), MHGU_SCALE=<percent>,
+    // MHGU_SHADOWS=0|1, MHGU_BLOOM=0|1, MHGU_FPS_LIMIT=<fps>; not saved)
+    if ((e = getenv("MHGU_LOWEND"))) g_config.low_end = atoi(e) < 0 ? 0 : atoi(e) > 3 ? 3 : atoi(e);
+    if ((e = getenv("MHGU_BLOOM"))) g_config.bloom = atoi(e) != 0, config_live_test(&g_config);
+    if ((e = getenv("MHGU_FPS_LIMIT")) && atoi(e) >= 30 && atoi(e) <= 240) g_config.fps = atoi(e), config_live_test(&g_config);
+    if ((e = getenv("MHGU_SCALE")) && atoi(e) >= 10 && atoi(e) <= 100) g_config.render_scale = atoi(e);
+    if ((e = getenv("MHGU_SHADOWS"))) g_config.shadows = atoi(e) != 0, config_live_test(&g_config);
     if ((e = getenv("MHGU_FSR"))) g_config.fsr = atoi(e) != 0;  // (test runs: MHGU_FSR=0|1, MHGU_FSR_QUALITY=quality...)
-    if ((e = getenv("MHGU_UPSCALER"))) config_parse(config_setting("Method"), e, &g_config);
+    if (g_config.low_end) g_config.fsr = 0, g_config.fxaa = 0, g_config.msaa = 1;  // (none of them on a weak GPU)
+    if ((e = getenv("MHGU_FSR_UPSCALER"))) g_config.fsr_upscaler = !strcmp(e, "4") || !strcasecmp(e, "fsr4") ? FSR_UP_4 : FSR_UP_3;
     if ((e = getenv("MHGU_FSR_QUALITY"))) config_parse(config_setting("FSRQuality"), e, &g_config);
     if ((e = getenv("MHGU_FSR_OBJMOTION"))) g_config.fsr_objmotion = atoi(e) != 0;
     if ((e = getenv("MHGU_FSR_ANIMSURF"))) g_config.fsr_animsurf = atoi(e) != 0;
@@ -1596,15 +1956,28 @@ void config_load(void) {
     }
 
     int tw = g_config.width, th = g_config.height;  // (Borderless shows the image at the desktop size)
+#ifdef __OHOS__
+    /* HarmonyOS has no desktop to share: the XComponent fills the panel, so Borderless IS the screen.
+       Clamping to Resolution (1920x1080) laid the picture out for 16:9 inside a 19.5:9 panel: black bars
+       at the sides and a HUD that stopped short of the edges. The picture's shape follows the panel now
+       (wider than 16:9 shows more to the sides; exec.c and the HUD follow the aspect). */
+    if (g_config.display_mode == DISPLAY_BORDERLESS) tw = desktop_w, th = desktop_h;
+#else
     if (g_config.display_mode == DISPLAY_BORDERLESS) tw = tw < desktop_w ? tw : desktop_w, th = th < desktop_h ? th : desktop_h;
-    // The picture's shape: the window's or AspectRatio's, at least 16:10. The game lays its HUD out for 16:9, which
-    // still fits down to 16:10 (a little flatter, nvn/vulkan/exec.c), so a narrower window (4:3) shows 16:10 with bars.
-    // Wider than 16:9 shows more to the sides, 16:9 to 16:10 more above and below (camera_fovy, gen.py PATCHES).
+#endif
+    // The picture's shape: the window's or AspectRatio's. The game lays its HUD out for 16:9; on a narrower picture it keeps
+    // that shape, smaller, its parts at the top and bottom edges (nvn/vulkan/exec.c). Android: down to 5:4, a console's 4:3
+    // screen filled. Wider than 16:9 shows more to the sides, narrower more above and below (camera_fovy, gen.py PATCHES).
     float aspect = g_config.aspect_ratio > 0 ? g_config.aspect_ratio : (float)tw / (float)th;
-    if (aspect < 1.6f - 0.005f) {
+#ifdef __ANDROID__
+    const float narrowest = 1.25f;
+#else
+    const float narrowest = 1.6f;
+#endif
+    if (aspect < narrowest - 0.005f) {
         if (g_config.aspect_ratio > 0)
-            LOG("[config] AspectRatio %.3f is narrower than 16:10, which the HUD needs: using 16:10\n", aspect);
-        aspect = 1.6f;
+            LOG("[config] AspectRatio %.3f is narrower than the HUD allows: using %.2f\n", aspect, narrowest);
+        aspect = narrowest;
     }
     if (fabsf(aspect - 16.0f / 9.0f) < 0.01f) aspect = 16.0f / 9.0f;  // (1366x768 and the like)
     if (render_auto && g_config.fsr && g_config.display_mode == DISPLAY_BORDERLESS && (tw < desktop_w || th < desktop_h)) {
@@ -1614,13 +1987,43 @@ void config_load(void) {
         LOG("[config] FSR, Borderless: upscaling to %dx%d (the screen, in the picture's shape) instead of Resolution %dx%d\n",
             w, h, tw, th);
     } else if (render_auto) {
-        fit_aspect(tw, th, aspect, &w, &h);
+        // RenderScale: a smaller 3D picture (phones), stretched to the screen; not with FSR (FSRQuality sets that)
+        int s = g_config.fsr ? 100 : g_config.render_scale;
+#ifndef __ANDROID__  // (a PC screen is not a phone's: Low-end mode asks for lines, not a percentage of a 4K panel)
+        if (g_config.low_end) {
+            int lines = g_config.low_end >= LOW_END_BRICK ? 360 : g_config.low_end == LOW_END_TOASTER ? 540 : 720;
+            int low = g_config.low_end >= LOW_END_BRICK ? 15 : g_config.low_end == LOW_END_TOASTER ? 25 : 33;
+            int pct = (int)((float)lines * 100.0f / (float)th + 0.5f);
+            pct = pct < low ? low : pct > 100 ? 100 : pct;
+            if (pct < s) s = pct;
+        }
+#endif
+        int least = 32000 / tw + 1 > 18000 / th + 1 ? 32000 / tw + 1 : 18000 / th + 1;  // (320x180)
+        if (s < 100 && s < least) {
+            s = least < 100 ? least : 100;
+            LOG("[config] RenderScale %d%% would be below 320x180: using %d%%\n", g_config.render_scale, s);
+        }
+        fit_aspect(tw * s / 100, th * s / 100, aspect, &w, &h);
+        if (s < 100) LOG("[config] RenderScale %d%%: the 3D picture at %dx%d (screen %dx%d)\n", s, w, h, tw, th);
+        if (g_config.low_end && !g_config.fsr && s < 100) {
+            // (LowEnd: the HUD stays sharp over the smaller 3D picture, fsr.c vk_fsr_init: at the screen's size up to
+            // 720 lines or twice the 3D's, whichever is more. At a 2712x1220 screen's whole size it drew 9 times the
+            // pixels of the 3D at 33%, and a phone with an Adreno 710 was slower with LowEnd than without)
+            // (Toaster: at most TOASTER_HUD_LINES, for the HUD, the game's last draw and the window's copy)
+            int ow, oh, cap = g_config.low_end >= LOW_END_BRICK ? BRICK_HUD_LINES
+                           : g_config.low_end == LOW_END_TOASTER ? TOASTER_HUD_LINES : h * 2 > 720 ? h * 2 : 720;
+            if (th > cap) fit_aspect(tw * cap / th, cap, aspect, &ow, &oh);
+            else fit_aspect(tw, th, aspect, &ow, &oh);
+            g_fsr_output[0] = (uint32_t)ow, g_fsr_output[1] = (uint32_t)oh;
+        }
     } else {
         fit_aspect(g_config.render_w, g_config.render_h, aspect, &w, &h);
         if (w != g_config.render_w || h != g_config.render_h)
             LOG("[config] RenderResolution %dx%d is not the picture's shape (%.3f): using %dx%d\n", g_config.render_w,
                 g_config.render_h, aspect, w, h);
     }
+    if (render_auto && g_config.fsr && g_config.render_scale < 100)
+        LOG("[config] RenderScale %d%% not used: FSR is on (FSRQuality sets the 3D size)\n", g_config.render_scale);
     if (g_config.fsr) {  // FSR: that size is its output; the game renders smaller (runtime/nvn/vulkan/fsr.c)
         static const float ratio[] = {1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
         static const char *const names[] = {"NativeAA", "Quality", "Balanced", "Performance", "UltraPerformance"};
@@ -1634,9 +2037,9 @@ void config_load(void) {
         // overrides (A/B)
         g_fsr_lod_bias = log2f((float)w / (float)g_fsr_output[0]);
         if ((e = getenv("MHGU_FSR_LODBIAS"))) g_fsr_lod_bias = strtof(e, NULL);
-        LOG("[config] %s %s (x%.1f): the 3D picture at %dx%d, upscaled to %ux%u, sharpness %.2f, texture LOD bias "
-            "%.2f\n", g_config.upscaler_method == UPSCALER_SGSR2 ? "SGSR 2" : "FSR 3.1", names[g_config.fsr_quality], r, w, h,
-            g_fsr_output[0], g_fsr_output[1], g_config.fsr_sharpness, g_fsr_lod_bias);
+        LOG("[config] FSR %s %s (x%.1f): the 3D picture at %dx%d, upscaled to %ux%u, sharpness %.2f, texture LOD bias "
+            "%.2f\n", g_config.fsr_upscaler == FSR_UP_4 ? "4 (3.1 if it cannot start)" : "3.1", names[g_config.fsr_quality], r, w, h, g_fsr_output[0], g_fsr_output[1], g_config.fsr_sharpness,
+            g_fsr_lod_bias);
     }
     // Resolution scaling: a 3D picture more than 1080 lines high (the Switch's docked picture) is rendered by the game
     // 1080 lines high, in the same shape (g_render_size: what its code, its cameras and its memory see), and the
@@ -1701,11 +2104,11 @@ void config_load(void) {
     config_runtime_init(&g_config);
 
     static const char *const modes[] = {"windowed", "fullscreen", "borderless"};
-    LOG("[config] %s: %s %dx%d, 3D %dx%d (shape %.3f, FOV x%.2f, HUD %.3f wide), %d fps, vsync %s, MSAA %dx, FXAA %s, AF %dx, "
+    LOG("[config] %s: %s %dx%d, 3D %dx%d (shape %.3f, FOV x%.2f, HUD %.3f wide), %d fps, vsync %s, MSAA %dx, FXAA %s, "
         "face buttons by %s, controller %s in the background\n", path, modes[g_config.display_mode], g_config.width,
         g_config.height, g_config.render_w, g_config.render_h, g_render_aspect, g_fov_scale, g_ui_anchor_aspect,
         g_config.fps, g_config.vsync ? "on" : "off",
-        g_config.msaa, g_config.fxaa ? "on" : "off", g_config.aniso, g_config.face_buttons == FACE_LABEL ? "label" : "position",
+        g_config.msaa, g_config.fxaa ? "on" : "off", g_config.face_buttons == FACE_LABEL ? "label" : "position",
         g_config.background_input ? "on" : "off");
     const HpScale *hp = &g_config.hp;
     LOG("[config] monster HP in Hub quests: x%.2f / %.2f / %.2f / %.2f for 1-4 hunters, %d quest(s) set apart\n",

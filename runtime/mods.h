@@ -1,14 +1,14 @@
-// Mods: folders under mods/ (beside mhgurecomp.exe in the standalone build, else in the current folder;
+// Mods: folders under mods/ (beside mhgu-relink.exe in the standalone build, else in the current folder;
 // MHGU_MODS_DIR overrides). Dropping a mod's folder in installs it, removing the folder uninstalls it: everything is
 // layered over the game's own files at start, nothing is changed on disk. A mod folder may hold:
 //   romfs/   loose files layered over the game's RomFS (same paths as in the game's romfs/ folder; a bare nativeNX/
 //            folder counts as romfs/nativeNX/)
-//   exefs/   IPSwitch patches (*.pchtxt) and IPS / IPS32 patches (<build id>.ips) for the game's code modules, and
+//   exefs/   IPSwitch patches (*.pchtxt) and IPS / IPS32 patches (<build id>.ips or .ips32) for the game's code modules, and
 //            code modules of the mod's own (subsdk0..subsdk9 NSOs, as Atmosphere and the emulators load them). The
 //            port runs the game's code compiled ahead of time (tools/gen.py), which never reads its instructions:
 //            every function a patch changes runs in the interpreter instead (from the patched code in memory, as a
 //            cheat's), and so does a subsdk's code (runtime/loader.c places it; mods_patch_code).
-// These folders are found up to three levels down, so a mod unpacked as Mod/Mod/romfs or with an emulator or
+// These folders are found up to eight levels down, so a mod unpacked as Mod/Mod/romfs or with an emulator or
 // Atmosphere layout (atmosphere/contents/0100770008DD8000/romfs) works as it is.
 // Mods load in name order; a file in a later mod wins. mods/load_order.txt (one folder name per line, '#'
 // comments) picks and orders them instead; a folder whose name starts with '_' is skipped. A list the Mods tab of the
@@ -31,21 +31,18 @@ bool mods_jump_note(uint32_t pc, char *buf, size_t n);
 const char *mods_exefs_file(const char *name, char *path, size_t n, bool (*skip)(const char *path, const char *mod));
 void forge_init(void);  // Forge plugins from the mods' RomFS (runtime/forge.c): before the game starts
 void hpscale_init(void);  // large monster HP by the number of hunters (runtime/hle/hpscale.c)
+void grass_init(void);    // [Performance] GrassOn: the field grass draw can be skipped (runtime/hle/grass.c)
+void effects_init(void);  // [Performance] Effects: the game's particles are not drawn (runtime/hle/effects.c)
 bool hpscale_village_from_hub(uint32_t quest);  // a Village quest started from the Hub or the Pub (hpscale.c)
 void villagehub_init(void);  // Village quests at the Hub / Pub counter (runtime/hle/villagehub.c)
 void rewardbox_init(void);  // the quest rewards screen: sending the rewards to the item box faster (runtime/hle/rewardbox.c)
 struct Cpu;
-void villagehub_tick(struct Cpu *c);  // game thread, each frame: drops the Village text bundle on leaving the Hub / Pub
+void villagehub_tick(struct Cpu *c);  // game thread, each frame (uScheduler's update, tools/gen.py 0xb66164): drops the Village text bundle on leaving the Hub / Pub
 void urgentcredit_init(void);  // Urgent quests count for all who clear them (runtime/hle/urgentcredit.c)
 void mashrate_init(void);  // mashing out of a stun at the Switch's rate at high frame rates (runtime/hle/mashrate.c)
-void hatestep_init(void);  // monsters' attention scores and noticing meters as at 30 fps at high frame rates (runtime/hle/hatestep.c)
-void shellstep_init(void);  // bowgun shells held as long on a monster hit as at 30 fps (Pierce's hit spacing) (runtime/hle/shellstep.c)
-void emjump_init(void);  // Plesioth's hop out of the water on the 30 fps arc (runtime/hle/emjump.c)
-void atkstep_init(void);  // monster attack windows tested last where the 30 fps game tests them (runtime/hle/atkstep.c)
+void hatestep_init(void);  // monsters' attention scores as at 30 fps at high frame rates (runtime/hle/hatestep.c)
 void inflate_init(void);  // zlib's inflate_fast as host code: archives decompress faster (runtime/hle/inflate.c)
-void walkcycle_init(void);  // [Graphics] FixWalkCycle: the village walk's lurch evened out as it loads (runtime/hle/walkcycle.c)
 void fastload_init(void);  // shorter transitions when not in a network session (runtime/hle/fastload.c)
-void limiter_init(void);  // the engine's frame limiter sleeps instead of reading the clock in a loop (runtime/hle/limiter.c)
 void movelog_init(void);  // (debug) MHGU_LOG_MOVES: the player's command table changes (runtime/hle/movelog.c)
 void quickhunt_init(void);  // (debug) MHGU_QUICKHUNT: start-up straight into a quest (runtime/hle/quickhunt.c)
 void emtrace_init(void);  // (debug) MHGU_EMTRACE: large monster actions and their durations (runtime/hle/emtrace.c)
@@ -55,7 +52,9 @@ void kotrace_init(void);  // (debug) MHGU_KOTRACE: large monster KO (stun) event
 void dummy_set(float dist_cm, float turn_degrees);  // (debug) the control file's "dummy <cm> <degrees>"
 void hitsync_init(void);  // multiplayer: hits as the hunter who made them saw them (runtime/net/hitsync.c)
 void partsync_init(void);  // multiplayer: part breaks reach the other games at once (runtime/net/partsync.c)
-void emsync_init(void);  // multiplayer: small monster sync's flood cap (runtime/net/emsync.c)
+void emsync_init(void);  // multiplayer: small monsters, with each action's flood capped (runtime/net/emsync.c)
+void shellstep_init(void);  // Pierce shots' spacing at high frame rates (runtime/hle/shellstep.c)
+void atkstep_init(void);  // monster attack windows tested last where the 30 fps game tests them (runtime/hle/atkstep.c)
 void dummy_init(void);  // (debug) MHGU_DUMMY: a large monster held in front of the hunter, for testing attacks (runtime/hle/dummy.c)
 
 // Cheat codes (Atmosphere's format) from the .txt files in cheats/, beside mods/ (runtime/cheats.c)

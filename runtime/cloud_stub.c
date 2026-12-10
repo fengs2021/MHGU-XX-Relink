@@ -36,3 +36,12 @@ int cloud_list(const char *user, const char *password, char *out, int out_size) 
     if (out && out_size > 0) out[0] = 0;
     return -1;
 }
+
+int save_convert_xx_to_gu(const char *xx_path, const char *template_path, const char *out_path,
+                          char *why, unsigned long why_size) {
+    (void)xx_path; (void)template_path; (void)out_path;
+    if (why && why_size) { const char *m = "save conversion is not built into this port yet"; unsigned long i = 0;
+        for (; m[i] && i + 1 < why_size; i++) why[i] = m[i];
+        why[i] = 0; }
+    return -1;
+}

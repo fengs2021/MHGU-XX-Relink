@@ -3,7 +3,7 @@
 //
 // The game's menus have no pointer input (docs/GAME-ACTIONS.md, P1), but they move their selection with two cursor
 // classes, both updated with the menu word's pad bits (Up 0x10, Down 0x40, Left 0x80, Right 0x20):
-// - a list cursor (docs/research/title-menu.md): update 0x74ee98(cursor, pad bits), nonzero when it moved; +0xd the row
+// - a list cursor: update 0x74ee98(cursor, pad bits), nonzero when it moved; +0xd the row
 //   (u8, on the page: the real one, unlike the pause menu's own copy at +0xe4, which writing does not move), +0xe the
 //   rows a page has, +0x10 / +0x12 page / pages (u16), +0x14 the items in all; Left / Right turn its page. The
 //   recompiled code calls it from 408 places (a hunt's pause menu: 0x86f8ec, 13 items, 7 a page, greyed-out rows not
@@ -38,6 +38,7 @@
 
 #include "../config.h"
 #include "../hle.h"
+#include "input.h"
 #include "menuptr.h"
 #include "menuptr_table.h"
 
@@ -76,6 +77,11 @@ static char g_learned_path[1200];
 #define CALL_QUEST_RANK    0x9839b8u  // the Quest Counter: Training, Low, High, Hunt of the Day
 #define CALL_QUEST_STARS   0x984314u  // ... a rank's star levels
 #define CALL_QUEST_LIST    0x981f1cu  // ... a level's quests (the list widget's caller: list_widget)
+#define CALL_MIX_CONFIRM   0x38d1b0u  // Combo List's Combine / Stop (the mix helper's caller: mix_update)
+#define CALL_MIX_LIST      0x38d468u
+#define FN_MIX_LIST_UPDATE 0x38d018u
+#define FN_MIX_POPUP_VISIBLE 0x7cf7e0u
+#define CALL_MIX_POPUP_VISIBLE 0x38d608u  // the update's vfunc call; two tail calls preserve this return address
 // The Hub's Quest Board (0x97fefc): the four posted quests' banners down the right, the chosen one drawn 16 further left
 // (nothing moves onto it: nothing to learn), measured from the HUD pieces (2026-11-22, two instances in one Hub)
 #define CALL_BOARD_LIST    0x980040u
@@ -85,6 +91,8 @@ static const MenuGeom builtin[] = {
     {CALL_QUEST_RANK, 740, 142, 540, 40, 0, 50, 0, 0, 0, 0, 0, true},
     {CALL_QUEST_STARS, 740, 142, 540, 40, 0, 50, 0, 0, 0, 0, 0, true},
     {CALL_QUEST_LIST, 740, 202, 540, 37, 0, 42, 0, 0, 0, 0, 0, true},
+    // This popup recolours two fixed rows; scope its measured layout to Combo List, not every mix helper caller.
+    {.lr = CALL_MIX_CONFIRM, .x = 738, .y = 408, .w = 114, .h = 34, .dy = 36, .builtin = true, .cols = 1},
     // the Palico Intense Training setup: # of times and Items (the learned bar, 36 apart), then Begin Training, a button
     // well below whose highlight is recoloured in place - nothing moves onto it, so its row's place is measured (the
     // button's piece 590,315 210 x 34)
@@ -370,6 +378,19 @@ typedef struct {
 } Cursor;
 static Cursor g_cursors[MAX_CURSORS];
 static pthread_mutex_t g_cur_lock = PTHREAD_MUTEX_INITIALIZER;
+enum { MIX_START_RELEASE, MIX_HOLD, MIX_RESULT_RELEASE, MIX_RESULT_PRESS, MIX_EXIT_RELEASE, MIX_EXIT_PRESS };
+// The result waits for A without updating a cursor. Keep it alive from its own update, not an old menu timeout.
+static struct {
+    uint32_t box, helper;
+    int state, recipe;
+    uint64_t seen_ns;
+    Cursor cursor;
+    MenuGeom geometry, pause_geometry;
+    bool ready, confirm;
+    bool repeat, started;
+    int phase;
+    uint64_t repeat_ns, phase_ns;
+} g_mix_result;
 static int cursor_cells(uint32_t lr) {  // (its cells now; 0: not seen)
     int n = 0;
     pthread_mutex_lock(&g_cur_lock);
@@ -390,36 +411,20 @@ static atomic_ullong g_nudge_ns;   // when the host last nudged (pressed Down fo
 #define ASK_NS 400000000ull
 static int g_probe = -1;
 
-// A list widget's second cursor (its quest details' pages, L / R: list_widget below) has its list's id with this bit set
-#define WIDGET_SECOND  0x80000000u
-
 // (g_cur_lock held) the open cursor that last moved or appeared, of those whose cells are known (for the pointer: open,
 // or its highlight seen; RECENT: seen lately at all, for the renderer to look for) or of those with more than one cell
 // (for learning: a section bar's one row never moves)
 enum { PICK_POINTER, PICK_LEARN, PICK_RECENT };
-static void log_front(uint32_t behind, uint32_t front) {  // (g_cur_lock held) the pointer's menu taken by a screen in front
-    static uint32_t last_behind, last_front;
-    if (behind == last_behind && front == last_front) return;
-    last_behind = behind, last_front = front;
-    if (front) LOG("[menuptr] pointer off menu %08x: %08x, not known, came on screen after it (in front)\n", behind, front);
-}
-bool menuptr_click_confirms(void);
 static Cursor *pick(int how) {
     uint64_t now = plat_now_ns(), best_t = 0;
     Cursor *best = NULL;
-    if (how == PICK_POINTER && menuptr_click_confirms()) return NULL;  // (a "how many?" or a message in front: no cells)
-    // (none of the open ones running - each known only from its frame on screen: the one that came on screen last, or
-    // that last ran, is in front. A menu left a while ago, whose frame's key piece happens to sit on one of its cells on
-    // the screen now - the item box's grid on Equipment Sets -, lost to the prompt there whose cursor never runs)
-    bool any_running = false;
-    for (int i = 0; i < MAX_CURSORS && how == PICK_POINTER; i++)
-        any_running |= g_cursors[i].lr && !(g_cursors[i].lr & WIDGET_SECOND) && g_cursors[i].known && now - g_cursors[i].seen_ns < OPEN_NS;
+    bool result = how == PICK_POINTER && g_mix_result.seen_ns && now - g_mix_result.seen_ns < OPEN_NS &&
+                  g_mix_result.state >= 2 && g_mix_result.state <= 4;
+    if (result && g_mix_result.ready) best = &g_mix_result.cursor, best_t = best->appeared_ns;
     for (int i = 0; i < MAX_CURSORS; i++) {
         Cursor *c = &g_cursors[i];
-        // (a list widget's details pages are no menu of their own: their cursor runs a moment after the list's, every
-        // frame the list doesn't move, so it was newer than the list - learned, it took the pointer until an arrow moved
-        // the list)
-        if (!c->lr || (c->lr & WIDGET_SECOND)) continue;
+        if (!c->lr) continue;
+        if (result && (c->lr == CALL_MIX_LIST || c->lr == CALL_MIX_CONFIRM)) continue;
         bool open = how == PICK_POINTER ? now - c->seen_ns < OPEN_NS || now - c->bar_ns < OPEN_NS
                     : how == PICK_LEARN ? now - c->seen_ns < LEARN_NS
                                         : now - c->seen_ns < RECENT_NS;
@@ -427,28 +432,19 @@ static Cursor *pick(int how) {
         // (one known only from its frame on screen, never run, comes last: a small frame's key piece can sit where
         // another screen happens to have a piece too - the Face grid's corner on the Style screen)
         uint64_t t = !c->seen_ns ? 0 : c->moved_ns > c->appeared_ns ? c->moved_ns : c->appeared_ns;
-        // (one that ran: when it last did - its frame on screen since may well be another screen's piece -, one that never
-        // runs: when its frame last came on screen)
-        if (how == PICK_POINTER && !any_running) t = c->seen_ns ? c->seen_ns : c->shown_ns;
+        if (result && t < g_mix_result.cursor.appeared_ns) continue;
         if (!best || t >= best_t) best = c, best_t = t;
     }
     // A screen in front that isn't known - a running cursor of several cells that appeared well after the known one (a
     // prompt over a menu) - takes the mouse back to what it was: the pointer would only miss it, and its click is no
     // button (a right click would be Cancel, while the default keyboard and mouse have Confirm on the right button).
-    // (Cursors that appear together - a list and the read-only list beside it - are not in front of each other; nor is a
-    // list widget's details cursor, which runs only once the details are loaded and comes back after each reload: it
-    // took the pointer from the Quest Counter's list, and from a prompt over the Hub's Quest Board.)
-    if (best && how == PICK_POINTER) {
+    // (Cursors that appear together - a list and the read-only list beside it - are not in front of each other.)
+    if (best && how == PICK_POINTER)
         for (int i = 0; i < MAX_CURSORS; i++) {
             const Cursor *c = &g_cursors[i];
-            if (c->lr && !(c->lr & WIDGET_SECOND) && !c->known && c->cells >= 2 && now - c->seen_ns < OPEN_NS &&
-                c->appeared_ns > best->appeared_ns + 100000000ull) {
-                log_front(best->lr, c->lr);
+            if (c->lr && !c->known && c->cells >= 2 && now - c->seen_ns < OPEN_NS && c->appeared_ns > best->appeared_ns + 100000000ull)
                 return NULL;
-            }
         }
-        log_front(best->lr, 0);
-    }
     return best;
 }
 
@@ -634,12 +630,25 @@ static void probe(Cpu *c, uint32_t cur, uint32_t bits, uint32_t lr, int row0, in
 // the chosen quest's details pages (L / R) - learned (players' menus_learned.txt have it), it took the pointer from the
 // list and from the "Join this Quest?" Yes / No in front of it
 #define CALL_BOARD_DETAILS 0x980064u
+#define WIDGET_SECOND  0x80000000u
 static uint32_t g_widget_lr;  // (game thread: the caller of the widget running now)
 static void list_widget(Cpu *c) {
     uint32_t saved = g_widget_lr;
     g_widget_lr = c->r[14] & ~1u;
     fnhook_call_original(c, FN_LIST_WIDGET);
     g_widget_lr = saved;
+}
+
+// The same mix helper also opens other screens' prompts; only Combo List has the fixed popup above.
+#define FN_MIX_UPDATE   0x38b034u
+#define CALL_MIX_CURSOR 0x38b0fcu
+#define FN_MIX_HELD     0x38b6b4u  // helper's original menu-held getter
+static uint32_t g_mix_lr;
+static void mix_update(Cpu *c) {
+    uint32_t saved = g_mix_lr;
+    g_mix_lr = c->r[14] & ~1u;
+    fnhook_call_original(c, FN_MIX_UPDATE);
+    g_mix_lr = saved;
 }
 
 // Two list cursors that make one grid: one picks the row (Up / Down), the other the column (Left / Right) - the World Map's
@@ -667,6 +676,7 @@ static void cursor_update_as(Cpu *c, const Layout *L) {
     atomic_store(&g_any_cursor_ns, plat_now_ns());
     if ((lr == CALL_WIDGET_A || lr == CALL_WIDGET_B) && g_widget_lr) lr = g_widget_lr | (lr == CALL_WIDGET_B ? WIDGET_SECOND : 0);
     if (lr == CALL_BOARD_DETAILS) lr |= WIDGET_SECOND;
+    if (lr == CALL_MIX_CURSOR && g_mix_lr == CALL_MIX_CONFIRM) lr = g_mix_lr;
     // (the host's nudge - a short Down that makes a quiet cursor run - never moves anything itself: a jump puts its own
     // step in, and with none, or for another menu than the one that runs, it would walk the selection down)
     if (plat_now_ns() - atomic_load(&g_nudge_ns) < 150000000ull) c->r[1] &= ~BIT_DOWN;
@@ -770,6 +780,98 @@ static void grid_update(Cpu *c) { cursor_update_as(c, &GRID); }
 static void grid_update2(Cpu *c) { cursor_update_as(c, &GRID2); }
 static void choice_update(Cpu *c) { cursor_update_as(c, &CHOICE); }
 
+static void mix_list_update(Cpu *c) {
+    uint32_t box = c->r[0];
+    fnhook_call_original(c, FN_MIX_LIST_UPDATE);
+    int state = LD8(box + 0x80);
+    uint32_t helper = LD32(box + 4);
+    int recipe = LD16(box + 0x14 + LIST.page) * LD8(box + 0x14 + LIST.rows) + LD8(box + 0x14 + LIST.row);
+    // The native helper owns availability; failed combinations may still have materials left for another attempt.
+    bool can_repeat = helper && LD32(helper + 0x18) == UINT32_MAX;
+    pthread_mutex_lock(&g_cur_lock);
+    bool repeating = g_mix_result.repeat;
+    uint64_t repeat_ns = g_mix_result.repeat_ns;
+    pthread_mutex_unlock(&g_cur_lock);
+    // Read the game's sampled input, not host timing: a queued tap or physical A can outlive several host polls.
+    uint32_t held = repeating && helper ? call1(c, FN_MIX_HELD, helper) : 0x6000u;
+    uint64_t now = plat_now_ns();
+    MenuGeom geometry = {0};
+    bool ready = false;
+    if (state == 4) {
+        float delay;
+        if (helper) {
+            memcpy(&delay, G2H(helper + 0x20), sizeof delay);
+            ready = isfinite(delay) && delay <= 0 && menuptr_variants(CALL_MIX_LIST, &geometry, 1) > 0;
+        }
+        if (ready) {
+            int row = LD8(box + 0x14 + LIST.row), cells = cells_now(box + 0x14, &LIST);
+            ready = row >= 0 && row < cells;
+            float x0, y0, x1, y1;
+            menuptr_row_rect(&geometry, row, 1, &x0, &y0, &x1, &y1);
+            geometry = (MenuGeom){.lr = FN_MIX_LIST_UPDATE, .x = x0, .y = y0, .w = x1-x0, .h = y1-y0,
+                                  .builtin = true, .cols = 1};
+        }
+    }
+    pthread_mutex_lock(&g_cur_lock);
+    bool changed = g_mix_result.box != box || g_mix_result.state != state ||
+                   !g_mix_result.seen_ns || now - g_mix_result.seen_ns >= OPEN_NS;
+    if (g_mix_result.box != box || g_mix_result.helper != helper || g_mix_result.recipe != recipe ||
+        !g_mix_result.seen_ns || now - g_mix_result.seen_ns >= OPEN_NS || state < 1 || state > 4)
+        g_mix_result.repeat = false;
+    if (g_mix_result.repeat && repeat_ns == g_mix_result.repeat_ns) {
+        if (state >= 2) g_mix_result.started = true;
+        if (state == 1 && !can_repeat && g_mix_result.phase != MIX_EXIT_PRESS)
+            g_mix_result.phase = MIX_EXIT_RELEASE, g_mix_result.phase_ns = now;
+        switch (g_mix_result.phase) {
+        case MIX_START_RELEASE:
+            if (state == 1 && !(held & 0x6000u) && LD8(box + 0x5c + LIST.row) == 0)
+                g_mix_result.phase = MIX_HOLD, g_mix_result.phase_ns = now;
+            else if (state >= 2) g_mix_result.phase = MIX_HOLD, g_mix_result.phase_ns = now;
+            break;
+        case MIX_HOLD:
+            if (state == 4 && LD8(helper + 0x15)) g_mix_result.phase = MIX_RESULT_RELEASE, g_mix_result.phase_ns = now;
+            else if (state == 1 && g_mix_result.started) g_mix_result.repeat = false;
+            break;
+        case MIX_RESULT_RELEASE:
+            if (state == 4 && ready && !(held & 0x6000u))
+                g_mix_result.phase = MIX_RESULT_PRESS, g_mix_result.phase_ns = now;
+            break;
+        case MIX_RESULT_PRESS:
+            if (state == 1) g_mix_result.phase = MIX_START_RELEASE, g_mix_result.phase_ns = now, g_mix_result.started = false;
+            // A popup that ignores the injected A must not hold it forever (the game stopped, or its input is stuck).
+            else if (now - g_mix_result.phase_ns >= ASK_NS) g_mix_result.repeat = false;
+            break;
+        case MIX_EXIT_RELEASE:
+            if (state == 1 && !(held & 0x6000u)) g_mix_result.phase = MIX_EXIT_PRESS, g_mix_result.phase_ns = now;
+            break;
+        case MIX_EXIT_PRESS:
+            if (now - g_mix_result.phase_ns >= ASK_NS) g_mix_result.repeat = false;
+            break;  // The original B returns to state 0; the guard above ends our input there.
+        }
+    }
+    if (changed) {
+        g_mix_result.confirm = false;
+        g_mix_result.cursor = (Cursor){.lr = FN_MIX_LIST_UPDATE, .appeared_ns = now, .since = g_present_count,
+                                      .cells = 1, .cols = 1, .pages = 1, .known = true};
+        // Retire the old list/popup as the result begins; reopening either must get a new touch identity.
+        if (state >= 2 && state <= 4) {
+            for (int i = 0; i < MAX_CURSORS; ++i)
+                if (g_cursors[i].lr == CALL_MIX_LIST || g_cursors[i].lr == CALL_MIX_CONFIRM)
+                    memset(&g_cursors[i], 0, sizeof g_cursors[i]);
+            uint32_t target = atomic_load(&g_target_lr), page = atomic_load(&g_page_lr);
+            if (target == CALL_MIX_LIST || target == CALL_MIX_CONFIRM) {
+                atomic_store(&g_target, -1), atomic_store(&g_click, false), atomic_store(&g_confirm, false);
+            }
+            if (page == CALL_MIX_LIST || page == CALL_MIX_CONFIRM) atomic_store(&g_page_dir, 0);
+        }
+    }
+    g_mix_result.box = box, g_mix_result.state = state, g_mix_result.seen_ns = now;
+    g_mix_result.helper = helper, g_mix_result.recipe = recipe;
+    g_mix_result.ready = ready, g_mix_result.geometry = geometry, g_mix_result.cursor.seen_ns = now;
+    pthread_mutex_unlock(&g_cur_lock);
+    if (state >= 2 && state <= 4) atomic_store(&g_any_cursor_ns, now);
+}
+
 static uint64_t pointer_opened(uint32_t lr) {  // when that call's cursor appeared (0: not open)
     uint64_t t = 0;
     pthread_mutex_lock(&g_cur_lock);
@@ -806,8 +908,7 @@ bool menuptr_pointer_focus(uint32_t *lr, int *row, int *col, uint64_t *since) {
 bool menuptr_slider_open(void);
 bool menuptr_open(void) {
     Cursor c;
-    // (Skin Tone's slider, a "how many?", a message waiting for Confirm: pointer screens too)
-    return pointer_menu(&c) || menuptr_slider_open() || menuptr_click_confirms();
+    return pointer_menu(&c) || menuptr_slider_open();  // (Skin Tone's slider: a pointer screen too)
 }
 int menuptr_row(void) {
     Cursor c;
@@ -833,6 +934,13 @@ uint64_t menuptr_menu_id(void) {
 bool menuptr_geometry(MenuGeom *out) {
     Cursor c;
     if (!pointer_menu(&c)) return false;
+    if (c.lr == FN_MIX_LIST_UPDATE) {
+        pthread_mutex_lock(&g_cur_lock);
+        bool same = c.appeared_ns == g_mix_result.cursor.appeared_ns && g_mix_result.ready;
+        if (same) *out = g_mix_result.geometry;
+        pthread_mutex_unlock(&g_cur_lock);
+        return same;
+    }
     pthread_mutex_lock(&g_live_lock);
     bool live = g_live_ns && g_live.lr == c.lr && plat_now_ns() - g_live_ns < LIVE_NS && (!g_live.count || g_live.count == c.cells);
     if (live) *out = g_live;
@@ -888,6 +996,9 @@ int menuptr_hit(float x, float y) {
     Cursor c;
     MenuGeom g;
     if (!pointer_menu(&c) || !menuptr_geometry(&g)) return MENUPTR_NONE;
+    // The selected recipe and the visible result/message panels all dismiss the result with the game's normal A.
+    if (c.lr == FN_MIX_LIST_UPDATE &&
+        ((x >= 472 && x < 852 && y >= 230 && y < 386) || (x >= 18 && x < 600 && y >= 600 && y < 698))) return 0;
     static const struct { uint32_t lr; float y0, y1, lx0, lx1, rx0, rx1; } arrows[] = {  // (page arrows, 1280x720)
         {CALL_PAUSE_MENU, 64, 97, 1108, 1146, 1214, 1252},
         {CALL_QUEST_LIST, 146, 184, 1144, 1182, 1236, 1274},
@@ -915,21 +1026,65 @@ void menuptr_row_centre(int cell, float *x, float *y) {
     *x = (x0 + x1) / 2, *y = (y0 + y1) / 2;
 }
 
-static void select_cell(int cell, bool pick_it);
+static void select_cell(int cell, bool pick_it, bool touch);
 void menuptr_select_at(int cell, bool pick, float gx, float gy) {
     atomic_store(&g_target_gx, gx), atomic_store(&g_target_gy, gy);
-    select_cell(cell, pick);
+    select_cell(cell, pick, false);
+}
+void menuptr_touch_select_at(int cell, bool pick, float gx, float gy) {
+    atomic_store(&g_target_gx, gx), atomic_store(&g_target_gy, gy);
+    select_cell(cell, pick, true);
 }
 void menuptr_select(int cell, bool pick) {  // (not by the pointer: the wheel)
     atomic_store(&g_target_gx, -1.0f), atomic_store(&g_target_gy, -1.0f);
-    select_cell(cell, pick);
+    select_cell(cell, pick, false);
 }
 void menuptr_nudged(void) { atomic_store(&g_nudge_ns, plat_now_ns()); }
-static void select_cell(int cell, bool pick_it) {
+static void select_cell(int cell, bool pick_it, bool touch) {
     Cursor c;
     if (cell < 0 || !pointer_menu(&c)) return;
+    MenuGeom pause_geometry;
+    bool can_pause = touch && pick_it && c.lr == CALL_MIX_CONFIRM && cell == 0 &&
+                     menuptr_geometry(&pause_geometry) && pause_geometry.lr == c.lr;
+    if (can_pause) {
+        float m[4], aspect = g_render_aspect > 0 ? g_render_aspect : 16.0f / 9.0f;
+        if (!menuptr_screen_map(m)) {
+            m[0] = aspect > 16.0f / 9.0f ? (16.0f / 9.0f) / aspect : 1, m[1] = 640 * (1 - m[0]);
+            m[2] = aspect < 16.0f / 9.0f ? aspect / (16.0f / 9.0f) : 1, m[3] = 360 * (1 - m[2]);
+        }
+        float x0, y0, x1, y1;
+        menuptr_row_rect(&pause_geometry, 0, 1, &x0, &y0, &x1, &y1);
+        // Freeze the visible row, since result animations can expire or replace the menu's live transform.
+        pause_geometry = (MenuGeom){.lr = CALL_MIX_CONFIRM, .x = m[0]*x0+m[1], .y = m[2]*y0+m[3],
+                                    .w = m[0]*(x1-x0), .h = m[2]*(y1-y0), .builtin = true, .cols = 1};
+        can_pause = isfinite(aspect) && isfinite(pause_geometry.x) && isfinite(pause_geometry.y) &&
+                    isfinite(pause_geometry.w) && isfinite(pause_geometry.h) && pause_geometry.w > 0 && pause_geometry.h > 0;
+    }
+    pthread_mutex_lock(&g_cur_lock);
+    Cursor *active = pick(PICK_POINTER);
+    if (!active || active->lr != c.lr || active->appeared_ns != c.appeared_ns) {
+        pthread_mutex_unlock(&g_cur_lock);
+        return;
+    }
+    if (c.lr != CALL_MIX_CONFIRM || cell != 0) g_mix_result.repeat = false;
+    if (can_pause && g_mix_result.state == 1 &&
+        plat_now_ns() - g_mix_result.seen_ns < OPEN_NS) {
+        g_mix_result.repeat = true, g_mix_result.started = false, g_mix_result.phase = MIX_START_RELEASE;
+        g_mix_result.repeat_ns = plat_now_ns(), g_mix_result.phase_ns = g_mix_result.repeat_ns;
+        g_mix_result.pause_geometry = pause_geometry;
+        // A scoped hold supplies the initial press too; no queued A may survive cancellation.
+        atomic_store(&g_confirm, false);
+        pick_it = false;
+    }
+    if (c.lr == FN_MIX_LIST_UPDATE) {
+        if (cell == 0 && pick_it) g_mix_result.confirm = true;
+        pthread_mutex_unlock(&g_cur_lock);
+        return;
+    }
     if (pick_it && cell == c.row * c.cols + c.col) {
+        atomic_store(&g_target_lr, c.lr);
         atomic_store(&g_target, -1), atomic_store(&g_click, false), atomic_store(&g_confirm, true);
+        pthread_mutex_unlock(&g_cur_lock);
         return;
     }
     atomic_store(&g_target, -1);
@@ -937,9 +1092,11 @@ static void select_cell(int cell, bool pick_it) {
     atomic_store(&g_click, pick_it);
     atomic_store(&g_asked_ns, plat_now_ns());
     atomic_store(&g_target, cell);
+    pthread_mutex_unlock(&g_cur_lock);
 }
 
 void menuptr_page_turn(int dir) {
+    menuptr_mix_cancel();
     Cursor c;
     if (!dir || !pointer_menu(&c) || c.pages < 2) return;
     atomic_store(&g_page_lr, c.lr);
@@ -947,55 +1104,88 @@ void menuptr_page_turn(int dir) {
     atomic_store(&g_page_dir, dir > 0 ? 1 : -1);
 }
 
-bool menuptr_take_confirm(void) { return atomic_exchange(&g_confirm, false); }
+bool menuptr_take_confirm(void) {
+    pthread_mutex_lock(&g_cur_lock);
+    bool confirm = atomic_exchange(&g_confirm, false);
+    bool result = g_mix_result.confirm && pick(PICK_POINTER) == &g_mix_result.cursor;
+    g_mix_result.confirm = false;
+    pthread_mutex_unlock(&g_cur_lock);
+    return confirm || result;
+}
 
-// ---- a "how many?" spinner: 0x74fa74(count s16 *, most, pad bits r2, held-repeat bits r3, [sp] what moved), from 22
-// places (the trade-in's item box state 3 at 0x9439e8, shops...): Up / Down a count, Left 1, Right the most; A (0x2000)
-// returns 1, B (0x4000) 2. It has no cells: while it runs it is the pointer's screen - a left click is Confirm, the wheel
-// steps the count - and the menu behind it (the item box grid, still drawn with its highlight) takes no clicks or hovers:
-// it took them all, and a hover's nudge (Down) lowered the count.
-#define FN_SPINNER_UPDATE 0x74fa74u
-static atomic_ullong g_spin_ns;  // when it last ran
-static atomic_int g_spin_step;   // wheel notches to give it (> 0 up)
-static void spinner_update(Cpu *c) {
-    uint32_t lr = c->r[14] & ~1u;
-    static uint32_t last_lr;
-    if (lr != last_lr && plat_now_ns() - atomic_load(&g_spin_ns) > OPEN_NS)
-        LOG("[menuptr] quantity spinner from %08x: a click is Confirm\n", lr);
-    last_lr = lr;
-    int step = atomic_load(&g_spin_step);
-    if (step) {
-        atomic_fetch_add(&g_spin_step, step > 0 ? -1 : 1);
-        c->r[3] = (c->r[3] & ~(BIT_UP | BIT_DOWN)) | (step > 0 ? BIT_UP : BIT_DOWN);
+void menuptr_mix_cancel(void) {
+    pthread_mutex_lock(&g_cur_lock);
+    g_mix_result.repeat = false;
+    pthread_mutex_unlock(&g_cur_lock);
+}
+
+static bool mix_active_locked(uint64_t now) {
+    if (!g_mix_result.seen_ns || now - g_mix_result.seen_ns >= OPEN_NS) g_mix_result.repeat = false;
+    // Results have no cursor during their animation. A newer foreground still cancels the hold immediately.
+    for (int i = 0; g_mix_result.repeat && i < MAX_CURSORS; ++i) {
+        const Cursor *c = &g_cursors[i];
+        if (!c->lr || c->lr == CALL_MIX_LIST || c->lr == CALL_MIX_CONFIRM || (!c->known && c->cells < 2)) continue;
+        if ((now - c->seen_ns < OPEN_NS || now - c->bar_ns < OPEN_NS) &&
+            (c->appeared_ns > g_mix_result.repeat_ns || c->moved_ns > g_mix_result.repeat_ns))
+            g_mix_result.repeat = false;
     }
-    atomic_store(&g_spin_ns, plat_now_ns());
-    fnhook_call_original(c, FN_SPINNER_UPDATE);
-}
-bool menuptr_spinner_open(void) {
-    uint64_t seen = atomic_load(&g_spin_ns);
-    return seen && plat_now_ns() - seen < OPEN_NS;
-}
-void menuptr_spinner_step(int d) {
-    if (d) atomic_store(&g_spin_step, d > 0 ? 1 : -1);  // (a notch at a time: a fast wheel doesn't run on)
+    return g_mix_result.repeat;
 }
 
-// ---- the trade-in's item box (scraps for monster parts): its update 0x9437bc(screen), once a frame from 0x93e480, runs
-// the state at +6 - 0 the grid, 3 the "how many?" spinner, 4 the Yes / No, 5 "Items have been sent to your Item Box.",
-// which waits for A (0x2000) with no cursor of its own. The grid's highlight is still drawn, so the grid kept the pointer
-// and only a click on the chosen cell went on; a click anywhere is Confirm there now.
-#define FN_TRADEIN_UPDATE 0x9437bcu
-#define TRADEIN_STATE     6u
-#define TRADEIN_SENT      5
-static atomic_ullong g_wait_ns;  // when a message that waits for Confirm was last up
-static void tradein_update(Cpu *c) {
-    if (LD8(c->r[0] + TRADEIN_STATE) == TRADEIN_SENT) atomic_store(&g_wait_ns, plat_now_ns());
-    fnhook_call_original(c, FN_TRADEIN_UPDATE);
+static void mix_popup_visible(Cpu *c) {
+    pthread_mutex_lock(&g_cur_lock);
+    uint32_t box = g_mix_result.box;
+    if ((c->r[14] & ~1u) == CALL_MIX_POPUP_VISIBLE && c->r[1] == 1 &&
+        mix_active_locked(plat_now_ns()) && c->r[0] && c->r[0] == LD32(box + 0x0c) &&
+        LD8(box + 0x80) == 1 && LD32(box + 4) == g_mix_result.helper &&
+        LD16(box + 0x14 + LIST.page) * LD8(box + 0x14 + LIST.rows) + LD8(box + 0x14 + LIST.row) == g_mix_result.recipe)
+        c->r[1] = 0;  // Hide only the automatic confirmation bridge; native updates and result animations still run.
+    pthread_mutex_unlock(&g_cur_lock);
+    fnhook_call_original(c, FN_MIX_POPUP_VISIBLE);
 }
-static bool wait_open(void) {
-    uint64_t seen = atomic_load(&g_wait_ns);
-    return seen && plat_now_ns() - seen < OPEN_NS;
+
+bool menuptr_mix_pause_region(MenuGeom *out) {
+    if (!out) return false;
+    pthread_mutex_lock(&g_cur_lock);
+    bool active = mix_active_locked(plat_now_ns());
+    if (active) *out = g_mix_result.pause_geometry;
+    pthread_mutex_unlock(&g_cur_lock);
+    return active;
 }
-bool menuptr_click_confirms(void) { return menuptr_spinner_open() || wait_open(); }
+
+bool menuptr_mix_pause_at(float x, float y) {
+    pthread_mutex_lock(&g_cur_lock);
+    bool hit = false;
+    if (mix_active_locked(plat_now_ns())) {
+        float x0, y0, x1, y1;
+        // Picture coordinates retain the original visible target while its native cursor is absent.
+        menuptr_row_rect(&g_mix_result.pause_geometry, 0, 1, &x0, &y0, &x1, &y1);
+        hit = x >= x0 && x < x1 && y >= y0 && y < y1;
+        if (hit) g_mix_result.repeat = false;
+    }
+    pthread_mutex_unlock(&g_cur_lock);
+    return hit;
+}
+
+uint64_t menuptr_mix_buttons(bool cancel) {
+    pthread_mutex_lock(&g_cur_lock);
+    uint64_t now = plat_now_ns();
+    if (cancel) g_mix_result.repeat = false;
+    bool active = mix_active_locked(now);
+    if (active && g_mix_result.state == 1 && g_mix_result.phase < MIX_EXIT_RELEASE) {
+        Cursor *c = pick(PICK_POINTER);
+        // The popup has no cursor on its first returned frame (or when no further combination is possible).
+        if (c && c->lr == CALL_MIX_CONFIRM && c->row != 0) {
+            active = false;
+            if (atomic_load(&g_target_lr) != CALL_MIX_CONFIRM || atomic_load(&g_target) != 0 ||
+                now - g_mix_result.repeat_ns >= ASK_NS) g_mix_result.repeat = false;
+        }
+    }
+    uint64_t buttons = !active ? 0 : g_mix_result.phase == MIX_HOLD || g_mix_result.phase == MIX_RESULT_PRESS ?
+                       1ull << BTN_A : g_mix_result.phase == MIX_EXIT_PRESS ? 1ull << BTN_B : 0;
+    pthread_mutex_unlock(&g_cur_lock);
+    return buttons;
+}
 
 
 // ---- character creation's Skin Tone slider: a gradient of 184 tones (1..184, 0xb8) with a marker. Its update
@@ -1093,11 +1283,6 @@ const char *menuptr_nudge_key(bool *nudge) {
 }
 
 static bool needs_nudge(void) {
-    if (menuptr_click_confirms()) {  // (a jump for the menu behind a "how many?": its Down would lower the count)
-        if (atomic_load(&g_target) >= 0 || atomic_load(&g_page_dir))
-            atomic_store(&g_target, -1), atomic_store(&g_click, false), atomic_store(&g_page_dir, 0);
-        return false;
-    }
     // (a jump or page not done in ASK_NS is given up: its menu stopped - a message over it - and nudging on would hold
     // Down there for good, which kept the message's own Confirm from getting through)
     if ((atomic_load(&g_target) >= 0 || atomic_load(&g_page_dir)) && plat_now_ns() - atomic_load(&g_asked_ns) > ASK_NS) {
@@ -1126,7 +1311,8 @@ void menuptr_init(void) {
     fnhook_set(FN_GRID_UPDATE2, hle_register("menuptr:grid_update2", grid_update2));
     fnhook_set(FN_SLIDER_UPDATE, hle_register("menuptr:slider_update", slider_update));
     fnhook_set(FN_CHOICE_UPDATE, hle_register("menuptr:choice_update", choice_update));
-    fnhook_set(FN_SPINNER_UPDATE, hle_register("menuptr:spinner_update", spinner_update));
-    fnhook_set(FN_TRADEIN_UPDATE, hle_register("menuptr:tradein_update", tradein_update));
     fnhook_set(FN_LIST_WIDGET, hle_register("menuptr:list_widget", list_widget));
+    fnhook_set(FN_MIX_UPDATE, hle_register("menuptr:mix_update", mix_update));
+    fnhook_set(FN_MIX_LIST_UPDATE, hle_register("menuptr:mix_list_update", mix_list_update));
+    fnhook_set(FN_MIX_POPUP_VISIBLE, hle_register("menuptr:mix_popup_visible", mix_popup_visible));
 }

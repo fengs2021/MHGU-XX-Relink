@@ -22,50 +22,75 @@ static bool is_dir(const char *p) {
     return !stat(p, &st) && S_ISDIR(st.st_mode);
 }
 
+// MHGU_MODS_DIR, else the game folder's mods/ when there is one (a phone: a file manager reaches it, and not the app's
+// own folder in Android/data), else the app's mods/
 const char *mods_dir(void) {
     const char *e = getenv("MHGU_MODS_DIR");
-    return e && *e ? e : "mods";
+    if (e && *e) return e;
+    static char in_game[1100];
+    if (!in_game[0] && g_game_dir) snprintf(in_game, sizeof in_game, "%s/mods", g_game_dir);
+    return in_game[0] && is_dir(in_game) ? in_game : "mods";
 }
 
 // The folder named `want` (any case) in dir or up to `depth` levels below it (shallowest first), into out.
 bool mods_find_dir(const char *dir, const char *want, int depth, char *out, size_t n) {
-    for (int level = 0; level <= depth; level++) {
-        // breadth first: walk the tree to `level` and look there
-        struct { char path[1024]; int lv; } stack[64];
-        int sp = 0;
-        snprintf(stack[sp].path, sizeof stack[sp].path, "%s", dir), stack[sp++].lv = 0;
-        while (sp) {
-            sp--;
-            char cur[1024];
-            int lv = stack[sp].lv;
-            snprintf(cur, sizeof cur, "%s", stack[sp].path);
-            DIR *d = opendir(cur);
-            if (!d) continue;
-            struct dirent *e;
-            while ((e = readdir(d))) {
-                if (e->d_name[0] == '.') continue;
-                char p[1100];
-                snprintf(p, sizeof p, "%s/%s", cur, e->d_name);
-                if (!is_dir(p)) continue;
-                if (lv == level && !strcasecmp(e->d_name, want)) {
-                    closedir(d);
-                    snprintf(out, n, "%s", p);
-                    return true;
-                }
-                if (lv < level && sp < 64) snprintf(stack[sp].path, sizeof stack[sp].path, "%s", p), stack[sp++].lv = lv + 1;
-            }
-            closedir(d);
-        }
+    enum { MAX_DIRS = 8192, PATH_SIZE = 1024 };
+    struct SearchDir { char path[PATH_SIZE]; int level; };
+    if (depth <= 0 || !n) return false;
+    size_t head = 0, tail = 1, cap = 64;
+    struct SearchDir *queue = malloc(sizeof *queue * cap);
+    if (!queue) return false;
+    queue[0].level = 0;
+    int len = snprintf(queue[0].path, sizeof queue[0].path, "%s", dir);
+    if (len < 0 || len >= (int)sizeof queue[0].path) {
+        free(queue);
+        return false;
     }
-    return false;
+    bool found = false;
+    while (head < tail && !found) {
+        struct SearchDir cur = queue[head++];
+        if (cur.level >= depth) continue;
+        DIR *d = opendir(cur.path);
+        if (!d) continue;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.' || !strcasecmp(e->d_name, "__MACOSX")) continue;
+            char path[PATH_SIZE];
+            int len = snprintf(path, sizeof path, "%s/%s", cur.path, e->d_name);
+            if (len < 0 || len >= (int)sizeof path || !is_dir(path)) continue;
+            if (!strcasecmp(e->d_name, want)) {
+                if ((size_t)len < n) {
+                    memcpy(out, path, (size_t)len + 1);
+                    found = true;
+                    break;
+                }
+                continue;
+            }
+            if (cur.level + 1 >= depth || !strcasecmp(e->d_name, "romfs") ||
+                !strcasecmp(e->d_name, "exefs") || !strcasecmp(e->d_name, "nativeNX") || tail == MAX_DIRS)
+                continue;
+            if (tail == cap) {
+                size_t next = cap * 2;
+                if (next > MAX_DIRS) next = MAX_DIRS;
+                void *grown = realloc(queue, sizeof *queue * next);
+                if (!grown) { closedir(d); free(queue); return false; }
+                queue = grown, cap = next;
+            }
+            queue[tail].level = cur.level + 1;
+            memcpy(queue[tail++].path, path, (size_t)len + 1);
+        }
+        closedir(d);
+    }
+    free(queue);
+    return found;
 }
 
 
 bool mods_romfs_of(const char *name, char *out, size_t n) {
     char mod[1100];
     snprintf(mod, sizeof mod, "%s/%s", mods_dir(), name);
-    if (mods_find_dir(mod, "romfs", 3, out, n)) return true;
-    if (!mods_find_dir(mod, "nativeNX", 3, out, n)) return false;  // the files without their romfs/ folder
+    if (mods_find_dir(mod, "romfs", MODS_SEARCH_DEPTH, out, n)) return true;
+    if (!mods_find_dir(mod, "nativeNX", MODS_SEARCH_DEPTH, out, n)) return false;  // the files without their romfs/ folder
     *strrchr(out, '/') = 0;
     return true;
 }
@@ -133,6 +158,53 @@ int mods_installed(ModEntry *out, int max) {
     if (ordered) memcpy(out, ordered, sizeof *out * (size_t)n);
     free(ordered);
     return n;
+}
+
+// Recursive delete of one mod folder (the sandbox mods/ copy: regular files and dirs; a phone's file
+// service never hands out symlinks here, and a link would just be unlinked, not followed).
+static bool rm_rf(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return true;  // already gone: fine
+    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0;
+    DIR *d = opendir(path);
+    if (!d) return false;
+    struct dirent *e;
+    bool ok = true;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char child[1100];
+        snprintf(child, sizeof child, "%s/%s", path, e->d_name);
+        if (!rm_rf(child)) ok = false;
+    }
+    closedir(d);
+    return ok && rmdir(path) == 0;
+}
+
+// The Mods tab's clear action: every mod folder goes, load_order.txt is rewritten empty. One call so
+// the menu only needs a two-tap confirm around it.
+bool mods_clear_all(char *err, size_t errsz) {
+    const char *dir = mods_dir();
+    DIR *d = opendir(dir);
+    if (!d) {
+        snprintf(err, errsz, "Could not open %s", dir);
+        return false;
+    }
+    struct dirent *e;
+    bool ok = true;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (!strcmp(e->d_name, "load_order.txt")) continue;  // (rewritten empty below)
+        char child[1100];
+        snprintf(child, sizeof child, "%s/%s", dir, e->d_name);
+        if (!rm_rf(child)) {
+            ok = false;
+            snprintf(err, errsz, "Could not delete %s", e->d_name);
+        }
+    }
+    closedir(d);
+    ModEntry none[1];
+    if (!mods_save_order(none, 0, err, errsz)) ok = false;
+    return ok;
 }
 
 bool mods_save_order(const ModEntry *e, int n, char *err, size_t errsz) {

@@ -15,7 +15,9 @@
 #define TEXT_MAX 0x7d0  // bytes (the Switch keyboard's own limit is 500 characters)
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool g_active, g_window_on;
+static bool g_active;
+static int g_window_on;  // 0 off, 1 game entry, 2 menu, 3 menu text editor (screen keyboard)
+static bool g_menu_keyboard, g_menu_reopen;  // settings frame -> host thread
 static char g_text[TEXT_MAX + 4];
 static int g_max_chars, g_event;  // g_event: TI_* waiting for the game's next poll (ENTER / CANCEL win over CHANGED)
 
@@ -118,7 +120,7 @@ bool textinput_event(const SDL_Event *e) {
         if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) return false;  // (screenshots, MSAA...)
         if ((sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) && (e->key.mod & SDL_KMOD_ALT)) return false;
         if ((sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) && !e->key.repeat) textinput_key(TI_ENTER);
-        else if (sc == SDL_SCANCODE_ESCAPE && !e->key.repeat) textinput_key(TI_CANCEL);
+        else if ((sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_AC_BACK) && !e->key.repeat) textinput_key(TI_CANCEL);
         else if (sc == SDL_SCANCODE_BACKSPACE) textinput_key(TI_NONE);
         else if (sc == SDL_SCANCODE_V && (e->key.mod & SDL_KMOD_CTRL)) {
             char *clip = SDL_GetClipboardText();
@@ -133,29 +135,59 @@ bool textinput_event(const SDL_Event *e) {
     return false;
 }
 
+void textinput_menu_keyboard(bool on) { __atomic_store_n(&g_menu_keyboard, on, __ATOMIC_RELAXED); }
+void textinput_menu_reopen(void) { __atomic_store_n(&g_menu_reopen, true, __ATOMIC_RELAXED); }
+
 void textinput_update(void) {
-    bool want = textinput_active() || overlay_menu_open();  // (Forge's menu takes typed text too)
+    int want = textinput_active() ? 1 : overlay_menu_open() ?
+        (__atomic_load_n(&g_menu_keyboard, __ATOMIC_RELAXED) ? 3 : 2) : 0;
+    bool reopen = __atomic_exchange_n(&g_menu_reopen, false, __ATOMIC_RELAXED);
+#ifdef __ANDROID__
+    // (Back hid the screen keyboard and SDL turned text input off by itself: on again for a physical keyboard, the
+    // screen keyboard still hidden; a tap brings it back, textinput_tap)
+    if ((want == 1 || want == 3) && g_window_on == want) {
+        SDL_Window *w = ui_window();
+        if (w && want == 3 && reopen && !SDL_ScreenKeyboardShown(w)) {
+            SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
+            SDL_StopTextInput(w);
+            SDL_StartTextInput(w);
+        } else if (w && !SDL_TextInputActive(w) && !SDL_ScreenKeyboardShown(w)) {
+            SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+            SDL_StartTextInput(w);
+            SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
+        }
+    }
+#endif
+    if (want == g_window_on) return;
     SDL_Window *w = ui_window();
     if (!w) return;
-    // The on-screen keyboard comes up only for a real text box (the game's entries, the chat, a Forge plugin's field).
-    // The settings menu has its own on-screen keys, and a physical keyboard still types in it. Android's covers half the
-    // screen. A Steam Deck's (SteamOS opens it when Steam started the game: SDL_ENABLE_STEAM_SCREEN_KEYBOARD, X11) takes
-    // the controller while it is up and types Escape and the like into the game: the menu flickered shut as Plus + Minus
-    // let go, and Confirm on the Save / Exit questions came back as Back, the menu again instead of closing (issue #467).
-    static bool screen_keyboard = true;
-    bool screen = textinput_active() || overlay_wants_text();
-    if (screen != screen_keyboard) {
-        if (g_window_on) SDL_StopTextInput(w), g_window_on = false;  // (before the hint changes: a shown keyboard hides)
+    if (g_window_on) SDL_StopTextInput(w);
 #ifdef __ANDROID__
-        SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, screen ? "auto" : "0");
+    // Only a text editor opens the phone's input method; the rest of the menu still accepts physical typing.
+    if (want) SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, want == 2 ? "0" : "1");
 #else
-        if (screen) SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);  // (SDL's own choice again: Steam's hint, the env)
-        else SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
-#endif
-        screen_keyboard = screen;
+    // A Steam Deck's on-screen keyboard (SteamOS opens it when Steam started the game: SDL_ENABLE_STEAM_SCREEN_KEYBOARD,
+    // X11) takes the controller while it is up and types Escape and the like into the game: the menu shut as Plus + Minus
+    // let go, and Confirm on Save / Exit came back as Back. Only a real text box opens it; the settings menu has its own
+    // on-screen keys, and a physical keyboard still types in it.
+    if (want) {
+        if (want == 2) SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+        else SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);  // (SDL's own choice again: Steam's hint, the environment)
+    } else {
+        SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
     }
-    if (want == g_window_on) return;
+#endif
     if (want) SDL_StartTextInput(w);
-    else SDL_StopTextInput(w);
     g_window_on = want;
+}
+
+// (Android) a tap while an entry is open brings the screen keyboard back if the player had hidden it
+void textinput_tap(void) {
+#ifdef __ANDROID__
+    SDL_Window *w = ui_window();
+    if (g_window_on == 1 && w && !SDL_ScreenKeyboardShown(w)) {
+        SDL_StopTextInput(w);
+        SDL_StartTextInput(w);
+    }
+#endif
 }
