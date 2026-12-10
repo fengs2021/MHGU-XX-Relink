@@ -28,7 +28,7 @@ INC="-I$COMPAT -Iruntime -I$SDLINC -Ithird_party/volk -Ithird_party/vk_mem_alloc
 RTFLAGS="-O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -w -D__OHOS__ -DSDL_MAIN_HANDLED -DMHGU_VERSION=\"0.21.8-ohos\" -fPIC $INC"
 GENFLAGS="-O2 -fno-strict-aliasing -ffp-contract=off -fno-math-errno -Wno-return-type -Wno-unused-label -Wno-parentheses-equality -Wno-unused-value -Iruntime -fPIC"
 RT_SRC=$(ls runtime/*.c runtime/hle/*.c runtime/services/*.c runtime/net/*.c runtime/nvn/objects.c runtime/nvn/cmdbuf.c runtime/nvn/nvn_args.c runtime/nvn/tegra.c runtime/nvn/formats.c runtime/nvn/backend_null.c runtime/nvn/astc.c runtime/nvn/bcn.c runtime/nvn/maxwell/translate.c runtime/nvn/vulkan/*.c | grep -v "platform/linux\|platform/windows\|platform/android\|platform/ohos")
-RT_SRC="$RT_SRC updater/sha256.c"
+RT_SRC="$RT_SRC updater/sha256.c runtime/cloud_stub.c"
 RT_SRC="$RT_SRC runtime/platform/ohos.c"
 GEN_SRC=$(ls generated/main/*.c generated/sdk/*.c)
 rm -f "$OUT/errors.log"
@@ -36,7 +36,7 @@ if [ ! -f "$OUT/libzstd.a" ]; then
   echo "[zstd] building..."
   ZO=$OUT/zstd-obj; mkdir -p $ZO
   ZFLAGS="-O2 -fPIC -DZSTD_DISABLE_ASM -DZSTD_LEGACY_SUPPORT=0 -DZSTD_NO_TRACE -DXXH_NAMESPACE=ZSTD_"
-  for f in $ZSTDS/lib/common/entropy_common.c $ZSTDS/lib/common/fse_decompress.c $ZSTDS/lib/common/zstd_common.c $ZSTDS/lib/common/xxhash.c $ZSTDS/lib/common/error_private.c $ZSTDS/lib/common/pool.c $ZSTDS/lib/common/threading.c $ZSTDS/lib/common/debug.c $ZSTDS/lib/compress/fse_compress.c $ZSTDS/lib/compress/hist.c $ZSTDS/lib/compress/huf_compress.c $ZSTDS/lib/compress/zstd_compress.c $ZSTDS/lib/compress/zstd_compress_literals.c $ZSTDS/lib/compress/zstd_compress_sequences.c $ZSTDS/lib/compress/zstd_compress_superblock.c $ZSTDS/lib/compress/zstd_double_fast.c $ZSTDS/lib/compress/zstd_fast.c $ZSTDS/lib/compress/zstd_lazy.c $ZSTDS/lib/compress/zstd_ldm.c $ZSTDS/lib/compress/zstd_opt.c $ZSTDS/lib/compress/zstdmt_compress.c $ZSTDS/lib/decompress/huf_decompress.c $ZSTDS/lib/decompress/zstd_ddict.c $ZSTDS/lib/decompress/zstd_decompress.c $ZSTDS/lib/decompress/zstd_decompress_block.c; do
+  for f in $ZSTDS/lib/common/entropy_common.c $ZSTDS/lib/common/fse_decompress.c $ZSTDS/lib/common/zstd_common.c $ZSTDS/lib/common/xxhash.c $ZSTDS/lib/common/error_private.c $ZSTDS/lib/common/pool.c $ZSTDS/lib/common/threading.c $ZSTDS/lib/common/debug.c $ZSTDS/lib/compress/fse_compress.c $ZSTDS/lib/compress/hist.c $ZSTDS/lib/compress/huf_compress.c $ZSTDS/lib/compress/zstd_compress.c $ZSTDS/lib/compress/zstd_compress_literals.c $ZSTDS/lib/compress/zstd_compress_sequences.c $ZSTDS/lib/compress/zstd_compress_superblock.c $ZSTDS/lib/compress/zstd_double_fast.c $ZSTDS/lib/compress/zstd_fast.c $ZSTDS/lib/compress/zstd_lazy.c $ZSTDS/lib/compress/zstd_ldm.c $ZSTDS/lib/compress/zstd_opt.c $ZSTDS/lib/compress/zstdmt_compress.c $ZSTDS/lib/compress/zstd_preSplit.c $ZSTDS/lib/compress/zstd_preSplit.c $ZSTDS/lib/decompress/huf_decompress.c $ZSTDS/lib/decompress/zstd_ddict.c $ZSTDS/lib/decompress/zstd_decompress.c $ZSTDS/lib/decompress/zstd_decompress_block.c; do
     $OHOS $TARGET $ZFLAGS -I$ZSTDS/lib -I$ZSTDS/lib/common -I$ZSTDS/lib/compress -I$ZSTDS/lib/decompress -c "$f" -o "$ZO/$(basename $f .c).o" 2>>"$OUT/errors.log" || fail "zstd $f"
   done
   $SDK/llvm/bin/llvm-ar rcs "$OUT/libzstd.a" $ZO/*.o && echo "[zstd] ok"
@@ -108,7 +108,7 @@ echo "game code ok"
 echo "[4/6] link libmhgucore.so..."
 RTOBJS=$(find "$O" -maxdepth 1 \( -name "rt_*.o" -o -name "cxx_*.o" -o -name "ryu_*.o" -o -name "imgui_*.o" -o -name "enet_*.o" -o -name "fsr_*.o" -o -name "sgsr2_glsl.o" -o -name "napi_*.o" -o -name "napi_*.o" \) | tr "\n" " ")
 SYS=$SDK/sysroot/usr/lib/aarch64-linux-ohos
-$OHOSXX $TARGET -shared -fPIC -fuse-ld=lld -Wl,-soname,libmhgucore.so -Wl,-z,max-page-size=16384 -Wl,--export-dynamic -Wl,--exclude-libs,ALL -w $RTOBJS -Wl,--whole-archive $FF/libavformat.a $FF/libavcodec.a $FF/libavutil.a -Wl,--no-whole-archive $SHC $ZLIB $SDLA "$OUT/libzstd.a" -L$SYS -lvulkan -lnative_window -lohaudio -lohgame_controller.z -lohinputmethod -lhilog_ndk.z -lace_napi.z -lz -ldl -lm -lpthread -o "$OUT/libmhgucore.so" 2>"$OUT/core-link.log"
+$OHOSXX $TARGET -shared -fPIC -fuse-ld=lld -Wl,--no-undefined -Wl,-soname,libmhgucore.so -Wl,-z,max-page-size=16384 -Wl,--export-dynamic -Wl,--exclude-libs,ALL -w $RTOBJS -Wl,--whole-archive $FF/libavformat.a $FF/libavcodec.a $FF/libavutil.a -Wl,--no-whole-archive $SHC $ZLIB $SDLA "$OUT/libzstd.a" -L$SYS -lvulkan -lnative_window -lohaudio -lohgame_controller.z -lohinputmethod -lhilog_ndk.z -lace_napi.z -lz -ldl -lm -lpthread -o "$OUT/libmhgucore.so" 2>"$OUT/core-link.log"
 echo "core link rc=$?"
 grep "undefined" "$OUT/core-link.log" 2>/dev/null | head -25
 ls -la "$OUT/libmhgucore.so" 2>/dev/null
