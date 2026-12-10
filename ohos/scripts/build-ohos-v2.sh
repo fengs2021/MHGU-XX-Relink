@@ -10,7 +10,7 @@ OUT=$WS/build/mhgu-xx-ohos
 RLD=/root/build/relink/deps/out/arm64-v8a
 FF=/root/build/mhgu-ohos/ffmpeg-out/lib
 FFINC=/root/build/mhgu-ohos/ffmpeg-out/include
-SHC=$RLD/shaderc/lib/libshaderc_combined.a
+SHC=/root/build/relink/deps/out/arm64-v8a/shaderc/build-ohos/libshaderc/libshaderc_combined.a   # OHOS build (the Android one needs std::__ndk1 which no OHOS lib exports -> dlopen fails)
 ZLIB=/root/build/mhgu-ohos/zlib-ohos/libz.a
 # OHOS video driver MUST come from the SDL built with -DSDL_OHOSVIDEO=ON: core_entry.cpp calls
 # SDL_OHOS_SetWindow, which sdl3-static/libSDL3.a does not define. With the wrong archive the symbol
