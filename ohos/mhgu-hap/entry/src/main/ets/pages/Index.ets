@@ -1069,94 +1069,9 @@ struct Index {
           .onChange((v: string) => this.onKbdChange(v))
           .onSubmit(() => { this.onKbdSubmit(); })
       }
-
-      if (this.inGame && this.touchOn && !this.padActive) {
-        PhoneControls({
-          areaW: this.viewW, areaH: this.viewH, face: this.touchFace,
-          layoutJson: this.layoutJson, editing: this.editing, selIndex: this.selIndex,
-          slideCombo: this.slideCombo,
-          onKey: (codes: string, down: boolean) => { this.padKey(codes, down); },
-          onStick: (side: number, x: number, y: number) => { this.padStick(side, x, y); },
-          onDragKey: (i: number, dx: number, dy: number) => { this.dragKey(i, dx, dy); },
-          onSelectKey: (i: number) => { this.selIndex = i; }
-        })
-      }
-      if (this.inGame) {
-        Row({ space: 6 }) {
-          if (this.padActive) {
-            Text('手柄已接管').height(30).fontSize(11).fontColor('#8FBF7A')
-              .backgroundColor('#00000088').borderRadius(6).padding({ left: 8, right: 8 })
-          }
-          Button(this.touchOn ? '触屏 开' : '触屏 关').height(30).fontSize(11)
-            .backgroundColor('#00000088').fontColor('#E8D9B8').borderRadius(6)
-            .onClick(() => { this.touchOn = !this.touchOn; if (!this.touchOn) this.padReleaseAll(); })
-          Button(this.editing ? '编辑中' : '编辑').height(30).fontSize(11)
-            .backgroundColor(this.editing ? '#B58A2ACC' : '#00000088')
-            .fontColor(this.editing ? '#2A1912' : '#E8D9B8').borderRadius(6)
-            .onClick(() => {
-              this.editing = !this.editing;
-              this.padReleaseAll();          // never leave a key held while the layout is edited
-              if (this.editing && this.layoutJson.length === 0) this.layoutJson = tlSerialize(defaultLayout());
-            })
-          Button(this.slideCombo ? '滑动组合 开' : '滑动组合 关').height(30).fontSize(11)
-            .backgroundColor('#00000088').fontColor('#E8D9B8').borderRadius(6)
-            .onClick(() => { this.slideCombo = !this.slideCombo; this.padReleaseAll(); })
-          Button('⛭').height(30).width(34).fontSize(13).backgroundColor('#00000088')
-            .fontColor('#E8D9B8').borderRadius(6)
-            .onClick(() => { this.showGrid = !this.showGrid; })
-        }.position({ x: 10, y: 10 })
-      }
-      if (this.inGame && this.showGrid) {
-        Column() {
-          ForEach([1, 2, 3, 4, 5, 6, 7, 8, 9], (i: number) => {
-            Divider().color('#40FFFFFF').position({ x: this.viewW * (i / 10), y: 0 }).width(1).height(this.viewH)
-          }, (i: number) => 'vg' + i.toString())
-          ForEach([1, 2, 3, 4, 5, 6, 7, 8, 9], (i: number) => {
-            Divider().color('#40FFFFFF').position({ x: 0, y: this.viewH * (i / 10) }).width(this.viewW).height(1)
-          }, (i: number) => 'hg' + i.toString())
-        }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
-      }
-      if (this.inGame && this.editing) {
-        Column({ space: 6 }) {
-          Row({ space: 6 }) {
-            Button('− 缩放').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.scaleSel(-0.1); })
-            Button('+ 缩放').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.scaleSel(0.1); })
-            Button('− 透明').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.touchFace = Math.max(0.2, this.touchFace - 0.1); })
-            Button('+ 透明').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.touchFace = Math.min(1.0, this.touchFace + 0.1); })
-          }.width('100%')
-          Row({ space: 6 }) {
-            Button('显示/隐藏').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.toggleSelVisible(); })
-            Button('默认值').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.resetLayout(); })
-            Button('导出').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.exportLayout(); })
-            Button('导入').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
-              .fontColor('#E8D9B8').onClick(() => { this.importLayout(); })
-          }.width('100%')
-          Row({ space: 6 }) {
-            Button('取消').height(36).fontSize(13).layoutWeight(1).backgroundColor('#4A3520')
-              .fontColor('#C9B18A').onClick(() => {
-                this.editing = false;
-                this.showGrid = false;
-                this.loadTouchLayout();
-              })
-            Button('保存').height(36).fontSize(13).layoutWeight(1).backgroundColor('#D4A02A')
-              .fontColor('#2A1912').onClick(() => {
-                this.editing = false;
-                this.showGrid = false;
-                this.saveTouchLayout();
-              })
-          }.width('100%')
-          Text('拖动按键改位置 · 点选后缩放/显隐只作用于它').fontSize(10).fontColor('#C9B18A')
-        }
-        .width('96%').padding(8).backgroundColor('#1A0F0ADD').borderRadius(10)
-        .position({ x: this.viewW * 0.02, y: this.viewH * 0.62 })
-      }
+      // In-game overlays come from the runtime now: runtime/touch.cpp draws the controls and its editor
+      // (Settings -> Touch). Nothing ArkUI-side is drawn over the surface any more, because a stray
+      // toolbar there fought both the pad and the runtime controls.
       if (!this.inGame && this.page === 'home') {
         // Minimal launcher. Two setup steps on first run (config folder, then game folder), then the
         // game starts by itself; later launches never show this screen at all.
