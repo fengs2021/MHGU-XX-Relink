@@ -103,7 +103,7 @@ echo "game code ok"
 echo "[4/6] link libmhgucore.so..."
 RTOBJS=$(find "$O" -maxdepth 1 \( -name "rt_*.o" -o -name "cxx_*.o" -o -name "ryu_*.o" -o -name "imgui_*.o" -o -name "enet_*.o" -o -name "fsr_*.o" -o -name "sgsr2_glsl.o" -o -name "napi_*.o" -o -name "napi_*.o" \) | tr "\n" " ")
 SYS=$SDK/sysroot/usr/lib/aarch64-linux-ohos
-$OHOSXX $TARGET -shared -fPIC -fuse-ld=lld -Wl,-soname,libmhgucore.so -Wl,-z,max-page-size=16384 -Wl,--export-dynamic -Wl,--exclude-libs,ALL -w $RTOBJS -Wl,--whole-archive $FF/libavformat.a $FF/libavcodec.a $FF/libavutil.a -Wl,--no-whole-archive $SHC $ZLIB $SDLA "$OUT/libzstd.a" -L$SYS -lvulkan -lhilog_ndk.z -lace_napi.z -lz -ldl -lm -lpthread -o "$OUT/libmhgucore.so" 2>"$OUT/core-link.log"
+$OHOSXX $TARGET -shared -fPIC -fuse-ld=lld -Wl,-soname,libmhgucore.so -Wl,-z,max-page-size=16384 -Wl,--export-dynamic -Wl,--exclude-libs,ALL -w $RTOBJS -Wl,--whole-archive $FF/libavformat.a $FF/libavcodec.a $FF/libavutil.a -Wl,--no-whole-archive $SHC $ZLIB $SDLA "$OUT/libzstd.a" -L$SYS -lvulkan -lnative_window -lohaudio -lohgame_controller.z -lohinputmethod -lhilog_ndk.z -lace_napi.z -lz -ldl -lm -lpthread -o "$OUT/libmhgucore.so" 2>"$OUT/core-link.log"
 echo "core link rc=$?"
 grep "undefined" "$OUT/core-link.log" 2>/dev/null | head -25
 ls -la "$OUT/libmhgucore.so" 2>/dev/null
