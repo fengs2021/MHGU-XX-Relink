@@ -522,9 +522,19 @@ extern "C" int core_probe(const char *dir) {
     char p[1400];
     snprintf(p, sizeof p, "%s/exefs/main", dir);
     FILE *f = fopen(p, "rb");
-    if (!f) { LOG("probe: %s -> errno=%d", p, errno); return -errno; }
+    /* The launcher cannot read hilog without hdc, so the verdict goes to a file in the app sandbox
+       (readable by ArkTS, which is what exports it). errno is the whole point: 1 = EPERM means the
+       path denies native open(), 2 = ENOENT means the folder argument is wrong. */
+    FILE *dbg = fopen("/data/storage/el2/base/haps/entry/files/probe_err.log", "a");
+    if (!f) {
+        int e = errno;
+        LOG("probe: %s -> errno=%d", p, e);
+        if (dbg) { fprintf(dbg, "FAIL %s errno=%d (%s)\n", p, e, strerror(e)); fclose(dbg); }
+        return -e;
+    }
     fclose(f);
     LOG("probe: %s -> ok", p);
+    if (dbg) { fprintf(dbg, "OK   %s\n", p); fclose(dbg); }
     return 0;
 }
 

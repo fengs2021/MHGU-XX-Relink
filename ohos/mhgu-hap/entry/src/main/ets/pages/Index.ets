@@ -263,20 +263,22 @@ struct Index {
       try { prc = this.mhgu.probe(this.sourceDir); }
       catch (e6) { prc = -99; this.uiLog('probe threw: ' + this.err(e6)); }
       this.uiLog('probe(' + this.sourceDir + ') = ' + prc.toString());
-      if (prc !== 0) {
-        // No "all files access" toggle exists on this system, so the only useful next step is evidence:
-        // runDiag() prints what ArkTS and native each measure, and 导出日志 saves it as a file.
-        this.status = '游戏文件夹打不开（native probe=' + prc.toString() + '）。点「诊断」看详情，或重新选择一次文件夹';
-        this.uiLog('native probe refused (' + prc.toString() + '): see diag');
-      }
-      this.dirValid = prc === 0;
       this.nativeProbeOk = prc === 0;
-      if (this.dirValid) {
+      // Never let the probe veto the launch. v1's pickGameDir() hard-set dirValid = true and only used
+      // the verdict for logging; gating on it (as an earlier v2 build did) turns a wrong probe into a
+      // game that cannot start even though the runtime may well open the folder. Warn, then try.
+      //   -999 = the core library did not load, -998 = it lacks core_probe,
+      //   -N   = core_probe's fopen() failed with errno N (1 = EPERM, 2 = ENOENT, 13 = EACCES).
+      this.dirValid = this.sourceDir.length > 0;
+      if (prc === 0) {
         this.playDir = this.sourceDir;
-        this.status = '游戏文件已就绪';
+        this.status = '游戏文件已就绪（直读）';
       } else {
-        // -2 ENOENT (no exefs/main there), -13 EACCES, -1 bad arg.
-        this.status = '游戏文件夹里没有 exefs/main（probe=' + prc.toString() + '），请重新选择';
+        const why: string = prc === -999 ? '核心库未加载' : prc === -998 ? '核心库缺少 core_probe'
+          : prc === -99 ? '调用异常' : ('fopen errno ' + (0 - prc).toString());
+        this.status = '直读探测未通过（' + why + '），仍会尝试启动；黑屏或闪退就点「复制游戏文件到应用目录」';
+        this.playDir = this.sourceDir;
+        this.uiLog('probe verdict: ' + prc.toString() + ' (' + why + ')');
       }
     }
     // A reinstall wipes the picker grants, and direct read is dead without them. Check both and walk
@@ -679,8 +681,12 @@ struct Index {
     // persisted grants: a reinstall drops them and only the picker can renew them
     if (this.configUri) L.push('grant config alive = ' + (await this.grantAlive(this.configUri, true)).toString());
     if (this.srcUri) L.push('grant game   alive = ' + (await this.grantAlive(this.srcUri, false)).toString());
+    L.push('--- mhgu.log 末尾 ---');
+    L.push(this.tailOf(this.ctx.filesDir + '/mhgu.log', 1500));
     L.push('--- ui.log 末尾 ---');
     L.push(this.tailOf(this.ctx.filesDir + '/ui.log', 4000));
+    L.push('--- probe_err.log (native errno) ---');
+    L.push(this.tailOf(this.ctx.filesDir + '/probe_err.log', 800));
     L.push('--- stub_dlopen.log ---');
     L.push(this.tailOf(this.ctx.filesDir + '/stub_dlopen.log', 800));
     L.push('--- apply_surface.log ---');

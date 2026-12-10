@@ -200,12 +200,15 @@ static napi_value j_ime(napi_env env, napi_callback_info info) {
 }
 
 static napi_value j_probe(napi_env env, napi_callback_info info) {
-    napi_value out = NULL; int rc = -1;
+    /* Distinct codes, because -1 alone is ambiguous: it used to mean both "the core library is not
+       loaded" and "fopen() returned EPERM" (core_probe returns -errno). */
+    napi_value out = NULL; int rc = -999;
     /* The UI probes before the game starts, so the core library may not be loaded yet:
        load it here, otherwise every launch reports "not in the sandbox" and asks again. */
     if (!g_core) { const char *e0 = load_core(); (void)e0; }
     if (g_core) {
         int (*fn)(const char *) = (int (*)(const char *))dlsym(g_core, "core_probe");
+        if (!fn) rc = -998;   // library loaded but the symbol is missing
         if (fn) {
             size_t argc = 1; napi_value a[1] = {0};
             if (napi_get_cb_info(env, info, &argc, a, NULL, NULL) == napi_ok && argc >= 1) {
