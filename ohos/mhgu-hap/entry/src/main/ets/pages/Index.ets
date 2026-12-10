@@ -825,6 +825,10 @@ struct Index {
       try { this.mhgu.setEnv('MHGU_DIRECT', useDirect ? '1' : '0'); } catch (eG) { /* ignore */ }
       // Switch 系统语言（set::GetLanguageCode，mod 读它决定界面语言）：固定简体中文。
       try { this.mhgu.setEnv('MHGU_LANG', 'zh-CN'); } catch (eH) { /* ignore */ }
+      // The game itself stores its language in the save (sGameControl+0xa5), so the system-language answer above
+      // is not enough: MHGU_LANGUAGE makes the runtime force that byte on the next area load (8 = 简体中文,
+      // 7 = 繁体, 1 = English). Without it a save made in English stays English.
+      try { this.mhgu.setEnv('MHGU_LANGUAGE', '8'); } catch (eH2) { /* ignore */ }
       // Direct mode cannot write the picked folder either, so the writable root follows the same verdict.
       const cfg: string = useDirect ? (this.configDir || this.ctx.filesDir) : this.ctx.filesDir;
       this.ctlReset();
