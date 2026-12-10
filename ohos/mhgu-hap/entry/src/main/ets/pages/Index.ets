@@ -9,6 +9,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { preferences } from '@kit.ArkData';
 import pasteboard from '@ohos.pasteboard';
 import mhguMod from 'libmhgu.so';
+import { PhoneControls } from '../components/PhoneControls';
+import { TouchKey } from '../components/TouchKey';
 
 class MhguSurfaceController extends XComponentController {
   private native: MhguNative | null = null;
@@ -857,6 +859,66 @@ struct Index {
     } catch (e) { this.status = '读日志失败: ' + this.err(e); }
   }
 
+  /* ---- on-screen controls ---------------------------------------------------------------
+     The runtime only offers a virtual gamepad (core_gamepad) and finger events (core_touch), so the
+     controls are drawn in ArkUI over the XComponent (components/PhoneControls.ets, modelled on
+     NX2Harmony) and pushed into the pad. A pressed key is one SDL_GamepadButton (b<N>) or a trigger
+     axis (a<N>); a comma list is a combo, pressed in order and released in reverse. */
+  @State touchOn: boolean = true;
+  @State touchFace: number = 0.55;
+  private padReady: boolean = false;
+
+  private padAttach(): void {
+    if (this.padReady) return;
+    try {
+      const rc: number = this.mhgu.gamepad(0, 0, 0);
+      this.padReady = rc === 0;
+      this.uiLog('touch: virtual pad attach rc=' + rc.toString());
+    } catch (e) { this.uiLog('touch: attach threw ' + this.err(e)); }
+  }
+
+  private padOne(tok: string, down: boolean): void {
+    const kind: string = tok.substring(0, 1);
+    const n: number = parseInt(tok.substring(2));
+    if (n < 0) return;
+    try {
+      if (kind === 'a') this.mhgu.gamepad(2, n, down ? 32767 : 0);
+      else this.mhgu.gamepad(1, n, down ? 1 : 0);
+    } catch (e) { this.uiLog('touch: ' + tok + ' err ' + this.err(e)); }
+  }
+
+  private padKey(codes: string, down: boolean): void {
+    this.padAttach();
+    if (!this.padReady) return;
+    const parts: string[] = codes.split(',');
+    for (let i = 0; i < parts.length; i++) {
+      const tok: string = down ? parts[i] : parts[parts.length - 1 - i];
+      if (i === 0) this.padOne(tok, down);
+      else setTimeout(() => { this.padOne(tok, down); }, i * 24);
+    }
+  }
+
+  private padStick(side: number, x: number, y: number): void {
+    this.padAttach();
+    if (!this.padReady) return;
+    const base: number = side === 0 ? 0 : 2;
+    try {
+      this.mhgu.gamepad(2, base, Math.round(x * 32767));
+      this.mhgu.gamepad(2, base + 1, Math.round(y * 32767));
+    } catch (e) { /* ignore */ }
+  }
+
+  /* Everything released: leaving the game with a finger down used to leave the pad holding that
+     button, and the next launch read it as already pressed. */
+  private padReleaseAll(): void {
+    const all: string[] = ['b:0','b:1','b:2','b:3','b:4','b:6','b:9','b:10','b:11','b:12','b:13','b:14','a:4','a:5'];
+    for (let i = 0; i < all.length; i++) this.padOne(all[i], false);
+    try {
+      this.mhgu.gamepad(2, 0, 0); this.mhgu.gamepad(2, 1, 0);
+      this.mhgu.gamepad(2, 2, 0); this.mhgu.gamepad(2, 3, 0);
+    } catch (e) { /* ignore */ }
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       // 常驻 surface：首页时 1x1 隐藏，进游戏后全屏
@@ -894,6 +956,26 @@ struct Index {
           .onSubmit(() => { this.onKbdSubmit(); })
       }
 
+      if (this.inGame && this.touchOn) {
+        PhoneControls({
+          areaW: this.viewW, areaH: this.viewH, face: this.touchFace,
+          onKey: (codes: string, down: boolean) => { this.padKey(codes, down); },
+          onStick: (side: number, x: number, y: number) => { this.padStick(side, x, y); }
+        })
+      }
+      if (this.inGame) {
+        Row({ space: 6 }) {
+          Button(this.touchOn ? '触屏 开' : '触屏 关').height(30).fontSize(11)
+            .backgroundColor('#00000088').fontColor('#E8D9B8').borderRadius(6)
+            .onClick(() => { this.touchOn = !this.touchOn; if (!this.touchOn) this.padReleaseAll(); })
+          Button('−').height(30).width(34).fontSize(13).backgroundColor('#00000088')
+            .fontColor('#E8D9B8').borderRadius(6)
+            .onClick(() => { this.touchFace = Math.max(0.2, this.touchFace - 0.1); })
+          Button('+').height(30).width(34).fontSize(13).backgroundColor('#00000088')
+            .fontColor('#E8D9B8').borderRadius(6)
+            .onClick(() => { this.touchFace = Math.min(1.0, this.touchFace + 0.1); })
+        }.position({ x: 10, y: 10 })
+      }
       if (!this.inGame && this.page === 'home') {
         // Minimal launcher. Two setup steps on first run (config folder, then game folder), then the
         // game starts by itself; later launches never show this screen at all.
@@ -1380,6 +1462,7 @@ struct Index {
   }
 
   private exitGame(): void {
+    this.padReleaseAll();
     // Push everything the game wrote (settings, saves, mods, cheats) back to the picked config folder.
     this.syncConfig(false).then(() => {
       this.saveLogsToConfig();
