@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <dlfcn.h>
+#include <stdarg.h>
 #include <napi/native_api.h>
 #include <hilog/log.h>
 #define LOG(...) OH_LOG_Print(LOG_APP, LOG_INFO, 0x4D4755, "MHGU", __VA_ARGS__)
@@ -22,10 +23,29 @@ static int apply_surface_to_core(void) {
     return core_setSurface(g_sid, g_sw > 0 ? g_sw : 1208, g_sh > 0 ? g_sh : 680);
 }
 
+/* The failure text has to reach the player: the app copies stub_dlopen.log into the config folder,
+   so a dead dlopen is diagnosable without hdc and without hilog. RTLD_LAZY (not RTLD_NOW) keeps a
+   single unresolved symbol from killing the whole load -- the core carries a few (cloud_*, sha256_*,
+   std::__ndk1 from the Android-built shaderc) that are only touched on paths this port never runs. */
+static void dl_log(const char *fmt, ...) {
+    FILE *f = fopen("/data/storage/el2/base/haps/entry/files/stub_dlopen.log", "a");
+    if (!f) return;
+    va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
+    fputc('\n', f); fclose(f);
+}
+
 static const char *load_core(void) {
     if (g_core) return NULL;
-    g_core = dlopen("libmhgucore.so", RTLD_NOW | RTLD_GLOBAL);
-    if (!g_core) { const char *e = dlerror(); LOG("dlopen core failed: %{public}s", e ? e : "?"); return e ? e : "dlopen failed"; }
+    dlerror();
+    g_core = dlopen("libmhgucore.so", RTLD_LAZY | RTLD_GLOBAL);
+    if (!g_core) {
+        const char *e = dlerror();
+        LOG("dlopen core failed: %{public}s", e ? e : "?");
+        dl_log("dlopen libmhgucore.so FAILED: %s", e ? e : "(no dlerror)");
+        return e ? e : "dlopen failed";
+    }
+    dl_log("dlopen libmhgucore.so ok; core_start=%p core_probe=%p core_setSurface=%p",
+           dlsym(g_core, "core_start"), dlsym(g_core, "core_probe"), dlsym(g_core, "core_setSurface"));
     return NULL;
 }
 

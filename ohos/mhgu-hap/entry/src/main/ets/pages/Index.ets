@@ -1135,7 +1135,7 @@ struct Index {
      EPERM for files under a picker-granted folder, which is exactly why the logs never landed there. */
   private saveLogsToConfig(): void {
     if (!this.configUri || this.configDir === this.ctx.filesDir) return;
-    const pairs: string[][] = [['ui.log', 'ui-log.txt'], ['mhgu.log', 'mhgu-log.txt'], ['stub_start.log', 'stub-log.txt']];
+    const pairs: string[][] = [['ui.log', 'ui-log.txt'], ['mhgu.log', 'mhgu-log.txt'], ['stub_start.log', 'stub-log.txt'], ['stub_dlopen.log', 'stub-dlopen-log.txt']];
     for (let i = 0; i < pairs.length; i++) {
       const src: string = this.filesDir + '/' + pairs[i][0];
       // path first, then uri: with a live grant the path form works (measured); the uri form covers the

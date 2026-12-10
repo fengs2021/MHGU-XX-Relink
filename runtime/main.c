@@ -56,10 +56,21 @@ static void rtld_init_main(Cpu *c) {  // (then the mods' subsdks, in the order r
 }
 
 // Claim the guest window before anything else can map there.
+// These four are read by the OHOS entry point (native-bridge/core_entry.cpp) to report why the
+// reservation failed. They are DATA symbols: if they stay undefined the loader refuses the whole
+// shared object even with RTLD_LAZY, so they must live here.
+int g_mhgu_reserve_failed = 0;   // (errno/got/base live in runtime/platform/ohos.c)
 __attribute__((constructor(101))) static void reserve_guest_space(void) {
+#ifdef __OHOS__
+    // OHOS: never abort in a constructor (logging is not up yet); core_start reports instead.
+    if (plat_reserve_guest(GUEST_BASE, GUEST_SPACE)) return;
+    g_mhgu_reserve_failed = 1;
+    return;
+#else
     if (plat_reserve_guest(GUEST_BASE, GUEST_SPACE)) return;
     LOG("FATAL: the guest address window at %llx is not free\n", GUEST_BASE);
     rt_exit(EXIT_CRASH_RECOMP);
+#endif
 }
 
 static void boot(const char *root) {

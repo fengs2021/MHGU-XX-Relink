@@ -12,7 +12,11 @@ FF=/root/build/mhgu-ohos/ffmpeg-out/lib
 FFINC=/root/build/mhgu-ohos/ffmpeg-out/include
 SHC=$RLD/shaderc/lib/libshaderc_combined.a
 ZLIB=/root/build/mhgu-ohos/zlib-ohos/libz.a
-SDLA=/root/build/mhgu-ohos/sdl3-static/libSDL3.a
+# OHOS video driver MUST come from the SDL built with -DSDL_OHOSVIDEO=ON: core_entry.cpp calls
+# SDL_OHOS_SetWindow, which sdl3-static/libSDL3.a does not define. With the wrong archive the symbol
+# stays UND, dlopen(libmhgucore.so, RTLD_NOW) fails, every mhgu.* call returns undefined/ -1 and
+# the game never starts (probe = -1, direct_probe.log never appears).
+SDLA=/root/build/mhgu-ohos/sdl3-ohos/libSDL3.a
 SDLINC=$RLD/sdl3/include
 COMPAT=/root/build/mhgu-ohos/compat-include
 ZSTDS=/tmp/zstd-1.5.7
@@ -24,6 +28,7 @@ INC="-I$COMPAT -Iruntime -I$SDLINC -Ithird_party/volk -Ithird_party/vk_mem_alloc
 RTFLAGS="-O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -w -D__OHOS__ -DSDL_MAIN_HANDLED -DMHGU_VERSION=\"0.21.8-ohos\" -fPIC $INC"
 GENFLAGS="-O2 -fno-strict-aliasing -ffp-contract=off -fno-math-errno -Wno-return-type -Wno-unused-label -Wno-parentheses-equality -Wno-unused-value -Iruntime -fPIC"
 RT_SRC=$(ls runtime/*.c runtime/hle/*.c runtime/services/*.c runtime/net/*.c runtime/nvn/objects.c runtime/nvn/cmdbuf.c runtime/nvn/nvn_args.c runtime/nvn/tegra.c runtime/nvn/formats.c runtime/nvn/backend_null.c runtime/nvn/astc.c runtime/nvn/bcn.c runtime/nvn/maxwell/translate.c runtime/nvn/vulkan/*.c | grep -v "platform/linux\|platform/windows\|platform/android\|platform/ohos")
+RT_SRC="$RT_SRC updater/sha256.c"
 RT_SRC="$RT_SRC runtime/platform/ohos.c"
 GEN_SRC=$(ls generated/main/*.c generated/sdk/*.c)
 rm -f "$OUT/errors.log"
@@ -40,7 +45,7 @@ echo "[1/6] runtime C..."
 for f in $RT_SRC; do
   o="$O/rt_$(echo "$f" | sed "s|/|_|g;s|.c$|.o|")"
   mkdir -p "$(dirname "$o")"
-  [ -f "$o" ] && continue
+  if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi
   $OHOS $TARGET $RTFLAGS -c "$f" -o "$o" 2>>"$OUT/errors.log" &
   while [ "$(jobs -r | wc -l)" -ge 8 ]; do wait -n; done
 done
@@ -52,23 +57,23 @@ echo "[2/6] runtime C++..."
 for f in runtime/overlay.cpp runtime/settings_panel.cpp runtime/binding_view.cpp runtime/forge_imgui.cpp runtime/perfstats.cpp runtime/nvn/vulkan/vma.cpp; do
   [ -f "$f" ] || continue
   o="$O/cxx_$(echo "$f" | sed "s|/|_|g;s|.cpp$|.o|")"
-  [ -f "$o" ] && continue
+  if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi
   $OHOSXX $TARGET -std=c++20 $RTFLAGS -c "$f" -o "$o" 2>>"$OUT/errors.log" || fail "$f"
 done
 for f in runtime/net/ryusrv/*.cpp; do
   o="$O/ryu_$(basename "$f" .cpp).o"
-  [ -f "$o" ] && continue
+  if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi
   $OHOSXX $TARGET -std=c++20 -O2 -w -Iruntime/net/ryusrv/shim -Iruntime/net/ryusrv -fPIC -c "$f" -o "$o" 2>>"$OUT/errors.log" || fail "$f"
 done
 IMGUI=third_party/cimgui
 for f in $IMGUI/cimgui.cpp $IMGUI/imgui/imgui.cpp $IMGUI/imgui/imgui_draw.cpp $IMGUI/imgui/imgui_tables.cpp $IMGUI/imgui/imgui_widgets.cpp $IMGUI/imgui/imgui_demo.cpp $IMGUI/imgui/backends/imgui_impl_vulkan.cpp; do
   o="$O/imgui_$(basename "$f" .cpp).o"
-  [ -f "$o" ] && continue
+  if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi
   $OHOSXX $TARGET -std=c++20 -O2 -g -DCIMGUI_NO_EXPORT -w -fPIC -I$IMGUI -I$IMGUI/imgui -c "$f" -o "$o" 2>>"$OUT/errors.log" || fail "$f"
 done
 for f in third_party/enet/callbacks.c third_party/enet/compress.c third_party/enet/host.c third_party/enet/list.c third_party/enet/packet.c third_party/enet/peer.c third_party/enet/protocol.c third_party/enet/unix.c; do
   o="$O/enet_$(basename "$f" .c).o"
-  [ -f "$o" ] && continue
+  if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi
   $OHOS $TARGET -O2 -w -Ithird_party/enet/include -DHAS_FCNTL -DHAS_POLL -DHAS_GETADDRINFO -DHAS_GETNAMEINFO -DHAS_INET_PTON -DHAS_INET_NTOP -DHAS_MSGHDR_FLAGS -DHAS_SOCKLEN_T -fPIC -c "$f" -o "$o" 2>>"$OUT/errors.log" || fail "$f"
 done
 FSR=third_party/fsr-vulkan
@@ -81,7 +86,7 @@ echo 'extern "C" void ffxVkPortableLogf(const char* format, ...);' > "$OUT/fsr_l
 $OHOSXX $TARGET -std=c++17 -O2 -w -DFFX_VK_PORTABLE_HAS_FSR3_UPSCALER=1 -DFFX_FSR3UPSCALER=1 -fPIC $INC $FFXINC -include "$OUT/fsr_log_decl.h" -c $FSR/src/ffx_fsr3_shaderblobs.cpp -o "$O/fsr_blobs.o" 2>>"$OUT/errors.log" || fail fsr_blobs
 for f in shared/ffx_assert shared/ffx_message shared/ffx_object_management shared/ffx_breadcrumbs_list components/fsr3upscaler/ffx_fsr3upscaler backends/vk/ffx_vk backends/shared/ffx_shader_blobs; do
   o="$O/fsr_$(basename "$f").o"
-  [ -f "$o" ] && continue
+  if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi
   $OHOSXX $TARGET -std=c++17 -O2 -w -DFFX_VK_PORTABLE_HAS_FSR3_UPSCALER=1 -DFFX_FSR3UPSCALER=1 -fPIC $INC $FFXINC -include $FSR/src/ffx_1_1_4_portability.hpp -c "$FFX/src/$f.cpp" -o "$o" 2>>"$OUT/errors.log" || fail "$f"
 done
 $OHOS $TARGET -std=c11 -O2 -w -DSGSR2_GLSL_DIR="\"$B/third_party/sgsr2/glsl\"" -fPIC -Ithird_party/sgsr2/src -c third_party/sgsr2/src/sgsr2_glsl.c -o "$O/sgsr2_glsl.o" 2>>"$OUT/errors.log" || fail sgsr2
@@ -91,7 +96,7 @@ echo "runtime C++ ok"
 echo "[3/6] game code..."
 for f in $GEN_SRC; do
   o="$O/gen_$(echo "$f" | sed "s|generated/||;s|/|_|g;s|.c$|.o|")"
-  [ -f "$o" ] && continue
+  if [ -f "$o" ] && [ "$o" -nt "$f" ]; then continue; fi
   $OHOS $TARGET $GENFLAGS -c "$f" -o "$o" 2>>"$OUT/errors.log" &
   while [ "$(jobs -r | wc -l)" -ge 8 ]; do wait -n; done
 done
