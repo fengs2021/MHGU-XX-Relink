@@ -302,7 +302,7 @@ struct Index {
     }
     if (this.setupStep === 2 && this.dirValid && !this.inGame) {
       this.status = '正在进入游戏…';
-      setTimeout(() => { if (!this.inGame) this.startGame(); }, 500);
+      // (the game is NOT started automatically: the launcher stays up so the logs can be exported)
     }
   }
 
@@ -457,7 +457,7 @@ struct Index {
       }
       this.setupStep = 2;
       this.status = '游戏文件夹已就绪，正在进入游戏…';
-      setTimeout(() => { if (!this.inGame) this.startGame(); }, 600);
+      // (manual start only: 开始游戏)
     } catch (e) { this.status = '选择失败: ' + this.err(e); this.uiLog('pickGameDir failed: ' + this.err(e)); }
   }
 
@@ -529,7 +529,7 @@ struct Index {
     if (ok) {
       this.dirValid = true;
       this.status = '导入完成，正在进入游戏…';
-      setTimeout(() => { if (!this.inGame) this.startGame(); }, 800);
+      this.status = '导入完成。确认无误后点「开始游戏」。';
     } else {
       this.status = '导入后应用目录里仍没有 exefs/main，请确认所选文件夹是 date（含 exefs / romfs）';
     }
@@ -572,7 +572,7 @@ struct Index {
         if (ready) {
           this.dirValid = true;
           this.status = '导入完成，3 秒后自动开始游戏…';
-          setTimeout(() => { if (!this.inGame) this.startGame(); }, 3000);
+          this.status = '导入完成。确认无误后点「开始游戏」。';
         } else {
           this.status = '导入完成，但沙箱里没有 exefs/main，请重新选择游戏文件夹';
         }
@@ -821,6 +821,16 @@ struct Index {
       // Direct mode cannot write the picked folder either, so the writable root follows the same verdict.
       const cfg: string = useDirect ? (this.configDir || this.ctx.filesDir) : this.ctx.filesDir;
       this.ctlReset();
+      // core_start() runs the game loop on THIS thread and never returns, so every ArkTS timer
+      // (log copy, watchdog) is dead the moment it is entered. Whatever we want to know about a black
+      // screen therefore has to be on disk BEFORE the call -- that includes stub_dlopen.log, which the
+      // probe() above already produced.
+
+      this.uiLog('--- before start: playDir=' + playDir + ' cfg=' + cfg + ' direct=' + useDirect.toString());
+      let preProbe: number = -1;
+      try { preProbe = this.mhgu.probe(playDir); } catch (eP0) { preProbe = -99; }
+      this.uiLog('--- before start: native probe=' + preProbe.toString() + ' logLen=' + this.logLen().toString());
+      this.saveLogsToConfig();
       const before: number = this.logLen();
       const r: string = this.mhgu.start(this.filesDir, playDir, sid, sw, sh, cfg);
       this.status = 'start() -> ' + r;

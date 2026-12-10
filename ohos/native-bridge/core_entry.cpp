@@ -277,6 +277,49 @@ static void *core_main_thread(void *arg) {
 
 static char g_config_dir[1024] = {0};
 
+/* ---- log mirror -------------------------------------------------------------------------
+   core_start() runs the game loop on the ArkTS thread and never returns, so the launcher's timers
+   (log copy, watchdog) are dead from that moment on. A black screen therefore used to leave no
+   evidence at all. This thread copies the sandbox logs into the player's config folder every two
+   seconds with plain POSIX, so the files exist even while the game is stuck. */
+static void copy_file_raw(const char *from, const char *to) {
+    FILE *in = fopen(from, "rb");
+    if (!in) return;
+    FILE *out = fopen(to, "wb");
+    if (!out) { fclose(in); return; }
+    char buf[8192]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+    fclose(in); fclose(out);
+}
+static void *log_mirror_main(void *arg) {
+    (void)arg;
+    static const char *pairs[][2] = {
+        {"mhgu.log", "mhgu-log.txt"},
+        {"ui.log", "ui-log.txt"},
+        {"stub_start.log", "stub-log.txt"},
+        {"stub_dlopen.log", "stub-dlopen-log.txt"},
+        {"probe_err.log", "probe-err-log.txt"},
+        {"last-start.txt", "last-start.txt"},
+    };
+    for (;;) {
+        for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
+            char a[1400], b[1400];
+            snprintf(a, sizeof a, "%s/%s", g_files, pairs[i][0]);
+            snprintf(b, sizeof b, "%s/%s", g_config_dir, pairs[i][1]);
+            copy_file_raw(a, b);
+        }
+        usleep(2 * 1000 * 1000);
+    }
+    return NULL;
+}
+static void log_mirror_start(void) {
+    static int started = 0;
+    if (started || !g_files[0] || !g_config_dir[0]) return;
+    if (!strcmp(g_files, g_config_dir)) return;   /* same folder: nothing to copy */
+    pthread_t t;
+    if (pthread_create(&t, NULL, log_mirror_main, NULL) == 0) { pthread_detach(t); started = 1; }
+}
+
 /* ---- tiny file helpers for the direct-read migration -------------------------------------- */
 static bool path_exists(const char *p) {
     struct stat st;
@@ -333,6 +376,7 @@ static bool has_save_in(const char *saves) {
     return path_exists(p);
 }
 extern "C" int core_start(const char *files, const char *game, const char *config) {
+    log_mirror_start();   // logs reach the config folder even while the game runs/stalls
     snprintf(g_files, sizeof(g_files), "%s", files ? files : "");
     snprintf(g_game, sizeof(g_game), "%s", game ? game : "");
     snprintf(g_config_dir, sizeof(g_config_dir), "%s", (config && config[0]) ? config : files);
