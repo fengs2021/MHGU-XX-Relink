@@ -13,6 +13,8 @@ SYS=$SDKROOT26/native/sysroot/usr/lib/aarch64-linux-ohos
 LIB=$B/ohos/mhgu-hap/entry/libs/arm64-v8a
 BUILD=/root/mhgu-hap-build-v2
 NODE_MODULES=/root/mhgu-hap-cache/node_modules   # ext4 cache; /mnt/d 9p makes hvigor 27 min instead of 24 s
+# 9p (/mnt/*) makes hvigor take ~27 min instead of ~21 s (p9_client_rpc stalls).
+case "${NODE_MODULES:-}" in /mnt/*) echo "[build] refusing node_modules on /mnt (9p): $NODE_MODULES" >&2; exit 1;; esac
 mkdir -p "$LIB"
 # 1) NAPI stub -> libmhgu.so
 mkdir -p $OUT

@@ -821,8 +821,15 @@ struct Index {
       // Direct mode cannot write the picked folder either, so the writable root follows the same verdict.
       const cfg: string = useDirect ? (this.configDir || this.ctx.filesDir) : this.ctx.filesDir;
       this.ctlReset();
+      const before: number = this.logLen();
       const r: string = this.mhgu.start(this.filesDir, playDir, sid, sw, sh, cfg);
       this.status = 'start() -> ' + r;
+      try {
+        const lf = fs.openSync(this.ctx.filesDir + '/last-start.txt', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+        fs.writeSync(lf.fd, 'start() -> ' + r + '\nplayDir=' + playDir + '\nMHGU_DIRECT=' + (useDirect ? '1' : '0') + '\ncfg=' + cfg + '\n');
+        fs.closeSync(lf);
+      } catch (eLS) { /* ignore */ }
+      this.armStartWatchdog(before);
       hilog.info(0x4D4755, 'MHGU', 'start: %{public}s', r);
     } catch (e) { this.status = '启动异常: ' + this.err(e); }
   }
@@ -1204,7 +1211,7 @@ struct Index {
      EPERM for files under a picker-granted folder, which is exactly why the logs never landed there. */
   private saveLogsToConfig(): void {
     if (!this.configUri || this.configDir === this.ctx.filesDir) return;
-    const pairs: string[][] = [['ui.log', 'ui-log.txt'], ['mhgu.log', 'mhgu-log.txt'], ['stub_start.log', 'stub-log.txt'], ['stub_dlopen.log', 'stub-dlopen-log.txt']];
+    const pairs: string[][] = [['ui.log', 'ui-log.txt'], ['mhgu.log', 'mhgu-log.txt'], ['stub_start.log', 'stub-log.txt'], ['stub_dlopen.log', 'stub-dlopen-log.txt'], ['probe_err.log', 'probe-err-log.txt'], ['last-start.txt', 'last-start.txt']];
     for (let i = 0; i < pairs.length; i++) {
       const src: string = this.filesDir + '/' + pairs[i][0];
       // path first, then uri: with a live grant the path form works (measured); the uri form covers the
@@ -1329,6 +1336,37 @@ struct Index {
       this.uiLog('config import failed');
     }
     this.saveLogsToConfig();
+  }
+
+  /* How much the runtime has written to files/mhgu.log. Used by the watchdog: a loader failure
+     prints nothing, so "no new bytes after 10 s" is a reliable "it never got off the ground". */
+  private logLen(): number {
+    try {
+      if (!this.mhgu) return -1;
+      const t: string = this.mhgu.getLog(this.filesDir);
+      if (t.indexOf('(no log file)') >= 0) return 0;
+      return t.length;
+    } catch (e) { return -1; }
+  }
+
+  /* A black screen used to leave the player with no way to export anything: the XComponent covers
+     the launcher and the log copy only ran every 30 s while inGame. This saves the logs at 2/6/15 s
+     and pulls the UI back to the launcher if the runtime never wrote a single byte. */
+  private armStartWatchdog(before: number): void {
+    const marks: number[] = [2000, 6000, 15000];
+    for (let i = 0; i < marks.length; i++) {
+      setTimeout(() => { this.saveLogsToConfig(); }, marks[i]);
+    }
+    setTimeout(() => {
+      const now: number = this.logLen();
+      this.uiLog('watchdog: log ' + before.toString() + ' -> ' + now.toString());
+      if (this.inGame && now <= before) {
+        this.saveLogsToConfig();
+        this.inGame = false;
+        this.page = 'home';
+        this.status = '启动后 10 秒运行库没有任何输出（装载失败），已退回首页：点「诊断」看 probe_err.log / stub_dlopen.log 的原文';
+      }
+    }, 10000);
   }
 
   private exitGame(): void {
