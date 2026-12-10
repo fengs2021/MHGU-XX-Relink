@@ -42,6 +42,7 @@ interface MhguNative {
   setSurface: (surfaceId: string, width: number, height: number) => number;
   setTouch: (action: number, nx: number, ny: number, id: number) => number;
   gamepad: (action: number, idx: number, val: number) => number;
+  padIdle: () => number;
   ime: (start: number) => number;
   probe: (dir: string) => number;
   toggleMenu: () => number;
@@ -136,6 +137,7 @@ struct Index {
       this.status = '模块诊断失败: ' + this.err(e);
     }
     this.loadTouchLayout();
+    this.startPadWatch();
     this.loadDir();
     // Periodic log save: a sudden crash must cost at most ~30 s of logs (the user shares them from
     // the config folder). Runs while in game; the write itself goes through the folder URI.
@@ -872,9 +874,31 @@ struct Index {
   @State editing: boolean = false;         // edit mode: presses drag keys instead of playing
   @State selIndex: number = -1;            // the key the editor acts on
   @State showGrid: boolean = false;
-  @State slideCombo: boolean = true;   // 滑动组合：按住一键滑到另一键 = 两者同时按下
+  @State slideCombo: boolean = true;
+  // A physical pad in hand hides the on-screen controls (both drive the same virtual gamepad).
+  @State padActive: boolean = false;
+  private padTimer: number = -1;   // 滑动组合：按住一键滑到另一键 = 两者同时按下
   private layoutDirty: boolean = false;
   private padReady: boolean = false;
+
+  /* Watch the controller: any GameControllerKit event within the last 8 s counts as "the pad is in use",
+     and the ArkUI controls hide while it is. They come back 8 s after the last pad event, so setting the
+     controller down returns the on-screen buttons without a menu. */
+  private startPadWatch(): void {
+    if (this.padTimer >= 0) return;
+    this.padTimer = setInterval(() => {
+      if (!this.inGame) { return; }
+      try {
+        const idle: number = this.mhgu.padIdle();
+        const active: boolean = idle >= 0 && idle < 8000;
+        if (active !== this.padActive) {
+          this.padActive = active;
+          this.uiLog('pad: ' + (active ? 'in use -> on-screen controls hidden' : 'idle -> on-screen controls shown'));
+          if (active) this.padReleaseAll();   // never leave a touch key held while the pad plays
+        }
+      } catch (e) { /* ignore */ }
+    }, 1000);
+  }
 
   private padAttach(): void {
     if (this.padReady) return;
@@ -1041,7 +1065,7 @@ struct Index {
           .onSubmit(() => { this.onKbdSubmit(); })
       }
 
-      if (this.inGame && this.touchOn) {
+      if (this.inGame && this.touchOn && !this.padActive) {
         PhoneControls({
           areaW: this.viewW, areaH: this.viewH, face: this.touchFace,
           layoutJson: this.layoutJson, editing: this.editing, selIndex: this.selIndex,
@@ -1054,6 +1078,10 @@ struct Index {
       }
       if (this.inGame) {
         Row({ space: 6 }) {
+          if (this.padActive) {
+            Text('手柄已接管').height(30).fontSize(11).fontColor('#8FBF7A')
+              .backgroundColor('#00000088').borderRadius(6).padding({ left: 8, right: 8 })
+          }
           Button(this.touchOn ? '触屏 开' : '触屏 关').height(30).fontSize(11)
             .backgroundColor('#00000088').fontColor('#E8D9B8').borderRadius(6)
             .onClick(() => { this.touchOn = !this.touchOn; if (!this.touchOn) this.padReleaseAll(); })

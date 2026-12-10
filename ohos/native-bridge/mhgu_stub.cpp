@@ -221,6 +221,21 @@ static napi_value j_probe(napi_env env, napi_callback_info info) {
     napi_create_int32(env, rc, &out); return out;
 }
 
+/* padIdle() -> milliseconds since the last real controller event, -1 if none was ever seen.
+   The launcher hides its on-screen controls while a physical pad is in use (both drive the same virtual
+   gamepad, so they would fight each other). */
+static napi_value j_padIdle(napi_env env, napi_callback_info info) {
+    napi_value out = NULL;
+    long rc = -1;
+    if (!g_core) { const char *e0 = load_core(); (void)e0; }
+    if (g_core) {
+        long (*fn)(void) = (long (*)(void))dlsym(g_core, "core_pad_idle_ms");
+        if (fn) rc = fn();
+    }
+    napi_create_int64(env, (int64_t)rc, &out);
+    return out;
+}
+
 static napi_value j_gamepad(napi_env env, napi_callback_info info) {
     napi_value out = NULL; int rc = -1;
     if (g_core) {
@@ -331,6 +346,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"setSurface", NULL, j_setSurface, NULL, NULL, NULL, napi_default, NULL},
         {"setTouch", NULL, j_setTouch, NULL, NULL, NULL, napi_default, NULL},
         {"gamepad", NULL, j_gamepad, NULL, NULL, NULL, napi_default, NULL},
+        {"padIdle", NULL, j_padIdle, NULL, NULL, NULL, napi_default, NULL},
         {"ime", NULL, j_ime, NULL, NULL, NULL, napi_default, NULL},
         {"probe", NULL, j_probe, NULL, NULL, NULL, napi_default, NULL},
         {"toggleMenu", NULL, j_toggleMenu, NULL, NULL, NULL, napi_default, NULL},

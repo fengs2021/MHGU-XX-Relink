@@ -10,8 +10,25 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 extern "C" int core_gamepad(int action, int idx, int val);
+
+/* A physical controller in the player's hands makes the on-screen controls pointless (and worse, they fight
+   the pad: both drive the same virtual gamepad). Every event the Kit delivers stamps this, and the launcher
+   polls it to hide its own buttons while the pad is being used. */
+static uint64_t g_pad_last_ms;
+static uint64_t pad_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000);
+}
+static void note_pad_input(void) { g_pad_last_ms = pad_now_ms(); }
+extern "C" long core_pad_idle_ms(void) {   /* -1: no pad event seen yet */
+    if (!g_pad_last_ms) return -1;
+    return (long)(pad_now_ms() - g_pad_last_ms);
+}
+
 
 // SDL_GamepadButton: A0 B1 X2 Y3 BACK4 GUIDE5 START6 LSTICK7 RSTICK8 LB9 RB10
 //                   DUP11 DDOWN12 DLEFT13 DRIGHT14
@@ -45,6 +62,7 @@ static double axis_unit(double v) {           // -1..1, or raw 8/16-bit scaled d
 // ---- buttons: one callback, the Kit's action decides press/release -------------------------------
 // trigger_axis >= 0 means this button feeds an SDL trigger axis (ZL/ZR as this runtime reads them).
 static void on_button(const struct GamePad_ButtonEvent *e, int sdl_btn, int trigger_axis) {
+    note_pad_input();
     core_gamepad(0, 0, 0);  // lazy attach (SDL is ready by the time input arrives)
     GamePad_Button_ActionType act = UP;
     if (!e || !p_action || p_action(e, &act) != GAME_CONTROLLER_SUCCESS) return;
@@ -65,6 +83,7 @@ BTN(ls, 7, -1) BTN(rs, 8, -1)
 // A physical control's value can appear on X/Y/Z/RZ/brake/gas depending on the pad; only the event's
 // source type tells us what it is. This is the key fix over the old "callback name == axis" approach.
 static void on_axis(const struct GamePad_AxisEvent *e) {
+    note_pad_input();
     core_gamepad(0, 0, 0);  // lazy attach
     GamePad_AxisSourceType src;
     if (!e || !p_source || p_source(e, &src) != GAME_CONTROLLER_SUCCESS) return;
@@ -97,7 +116,7 @@ static void on_axis(const struct GamePad_AxisEvent *e) {
 }
 
 // ---- devices: only real gamepads matter (a watch is reported by the Kit as unknown) --------------
-static void on_device(const struct GameDevice_DeviceEvent *e) { (void)e; }
+static void on_device(const struct GameDevice_DeviceEvent *e) { (void)e; note_pad_input(); }
 
 // ---- register everything once, resolved at run time (NX2Harmony style) --------------------------
 static bool g_monitors_registered = false;
