@@ -27,6 +27,14 @@
       },
       {
         "name": "ohos.permission.GET_NETWORK_INFO"
+      },
+      {
+        // Direct read: the runtime opens <Download>/.../exefs/main with plain POSIX open(). The picker
+        // grant covers the URI form only, so a native open() there returns EPERM (probe = -1). This
+        // user_grant permission is what makes the path form work, and it is the dialog the player sees.
+        "name": "ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY",
+        "reason": "$string:perm_download_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
       }
     ],
     "abilities": [

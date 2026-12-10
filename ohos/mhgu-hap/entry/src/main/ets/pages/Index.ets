@@ -187,6 +187,11 @@ struct Index {
 
   async loadDir(): Promise<void> {
     this.filesDir = this.ctx.filesDir;
+    const permState: string = await this.requestFileAccess();
+    this.uiLog('file access permission: ' + permState);
+    if (permState.startsWith('denied') || permState.startsWith('err')) {
+      this.status = '需要「文件」权限才能直接读取游戏文件夹：' + permState;
+    }
     this.gameDir = this.filesDir + '/game';
     try {
       const pref = await preferences.getPreferences(this.ctx, 'mhgu_settings');
@@ -572,6 +577,20 @@ struct Index {
     return (err && err.message) ? err.message : JSON.stringify(e);
   }
 
+  /* Native open() of the picked Download tree needs READ_WRITE_DOWNLOAD_DIRECTORY: the picker grant
+     only covers the file-service URI form, so core_probe()'s plain fopen() gets EPERM while ArkTS
+     (same open() through the file service) succeeds. That mismatch is the "no permission asked"
+     symptom -- this is the call that raises the system dialog. */
+  private async requestFileAccess(): Promise<string> {
+    try {
+      const at = abilityAccessCtrl.createAtManager();
+      const perm: Permissions = 'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY';
+      const res = await at.requestPermissionsFromUser(this.ctx, [perm]);
+      const r: number = (res.authResults.length > 0) ? res.authResults[0] : -999;
+      return (r === 0 ? 'granted' : 'denied(' + r.toString() + ')');
+    } catch (e) { return 'err: ' + this.err(e); }
+  }
+
   /* ---- diagnostics -------------------------------------------------------------------------
      The config folder's log copy needs a live grant, and the system has no "all files access"
      toggle to fall back on, so the channel that always works is a) what is drawn on this screen
@@ -638,6 +657,10 @@ struct Index {
     if (this.srcUri) L.push('grant game   alive = ' + (await this.grantAlive(this.srcUri, false)).toString());
     L.push('--- ui.log 末尾 ---');
     L.push(this.tailOf(this.ctx.filesDir + '/ui.log', 4000));
+    L.push('--- stub_dlopen.log ---');
+    L.push(this.tailOf(this.ctx.filesDir + '/stub_dlopen.log', 800));
+    L.push('--- apply_surface.log ---');
+    L.push(this.tailOf(this.ctx.filesDir + '/apply_surface.log', 400));
     L.push('--- direct_probe.log ---');
     L.push(this.tailOf(this.ctx.filesDir + '/direct_probe.log', 1200));
     this.diagText = L.join('\n');
