@@ -270,6 +270,7 @@ struct Index {
         this.uiLog('native probe refused (' + prc.toString() + '): see diag');
       }
       this.dirValid = prc === 0;
+      this.nativeProbeOk = prc === 0;
       if (this.dirValid) {
         this.playDir = this.sourceDir;
         this.status = '游戏文件已就绪';
@@ -512,6 +513,26 @@ struct Index {
     }
   }
 
+  /* Mirror the picked folder into the sandbox. This is the route that actually works on this system:
+     ArkTS reaches the picker path (URI grant) while native open() there is EPERM, so the files have to
+     be copied in through file descriptors. Incremental and resumable -- re-running only tops up what
+     changed, and the UI thread yields every 50 entries so a 13 GB romfs cannot trigger an ANR. */
+  private async mirrorGame(): Promise<void> {
+    if (!this.sourceDir) { this.status = '请先选择游戏文件夹'; return; }
+    this.status = '正在导入游戏文件到应用目录（exefs → romfs，约 13 GB，可中断后继续）…';
+    await this.importPart('exefs');
+    await this.importPart('romfs');
+    let ok: boolean = false;
+    try { ok = !!fs.accessSync(this.ctx.filesDir + '/game/exefs/main'); } catch (e) { ok = false; }
+    if (ok) {
+      this.dirValid = true;
+      this.status = '导入完成，正在进入游戏…';
+      setTimeout(() => { if (!this.inGame) this.startGame(); }, 800);
+    } else {
+      this.status = '导入后应用目录里仍没有 exefs/main，请确认所选文件夹是 date（含 exefs / romfs）';
+    }
+  }
+
   private async importPart(part: string): Promise<void> {
     // accessSync/statSync/listFileSync take a path, not a uri; the persisted grant covers the path.
     let src: string = this.sourceDir || this.srcDir;
@@ -597,6 +618,9 @@ struct Index {
      and b) hilog. runDiag() measures every capability in one pass; saveDiag() writes the result
      through a save-picker URI, which needs no permission beyond that URI. */
   @State diagText: string = '';
+  // True only when core_probe() returned 0: native POSIX open() of a picker path is EPERM here,
+  // so "ArkTS can read it" proves nothing (docs/ohos-pitfalls.md 坑 1).
+  @State nativeProbeOk: boolean = false;
 
   private probeArkts(dir: string, sub: string): string {
     if (!dir) return 'n/a';
@@ -766,11 +790,11 @@ struct Index {
       try { const got: string = this.xc.getXComponentSurfaceId(); if (got && got.length > 0) sid = got; } catch (e) { /* ignore */ }
       // Run from the folder the native probe approved (the sandbox copy), never from the picker path:
       // that one is a file-service virtual path and native fopen() there is EPERM (exit 20 in the loader).
-      let playDir: string = this.playDir || this.gameDir || '';
-      // Direct-read: run straight from the picked game folder. The native side opens it by POSIX path
-      // and reports the result in files/direct_probe.log, so ArkTS must not pre-judge it.
-      const useDirect: boolean = this.sourceDir.length > 0;
-      if (useDirect) playDir = this.sourceDir;
+      // Run from wherever the NATIVE probe succeeded. A picker folder is a file-service path: ArkTS
+      // reaches it through the URI grant, native open() gets EPERM (docs/ohos-pitfalls.md 坑 1). When
+      // the probe says no, the game runs from the sandbox copy that mirrorGame() fills via fd copies.
+      const useDirect: boolean = this.nativeProbeOk && this.sourceDir.length > 0;
+      let playDir: string = useDirect ? this.sourceDir : (this.ctx.filesDir + '/game');
       let srcOk: boolean = false;
       try { srcOk = !!fs.accessSync(playDir + '/exefs/main'); } catch (e0) { srcOk = false; }
       this.uiLog('start: playDir=' + playDir + ' direct=' + useDirect.toString() + ' ok=' + srcOk.toString());
@@ -785,10 +809,11 @@ struct Index {
       // Directory index cache on: the first start walks the picked folder once and
       // stores the result; later starts read it instead of 35k file-service calls.
       try { this.mhgu.setEnv('MHGU_ROMFS_INDEX', '1'); } catch (eF) { /* ignore */ }
-      try { this.mhgu.setEnv('MHGU_DIRECT', '1'); } catch (eG) { /* ignore */ }
+      try { this.mhgu.setEnv('MHGU_DIRECT', useDirect ? '1' : '0'); } catch (eG) { /* ignore */ }
       // Switch 系统语言（set::GetLanguageCode，mod 读它决定界面语言）：固定简体中文。
       try { this.mhgu.setEnv('MHGU_LANG', 'zh-CN'); } catch (eH) { /* ignore */ }
-      const cfg: string = this.configDir || this.ctx.filesDir;
+      // Direct mode cannot write the picked folder either, so the writable root follows the same verdict.
+      const cfg: string = useDirect ? (this.configDir || this.ctx.filesDir) : this.ctx.filesDir;
       this.ctlReset();
       const r: string = this.mhgu.start(this.filesDir, playDir, sid, sw, sh, cfg);
       this.status = 'start() -> ' + r;
@@ -882,6 +907,21 @@ struct Index {
             Button('开始游戏').width('46%').height(54).fontSize(19).fontWeight(FontWeight.Bold)
               .backgroundColor('#D4A02A').fontColor('#2A1912').borderRadius(8).margin({ top: 22 })
               .onClick(() => this.startGame())
+            if (!this.nativeProbeOk) {
+              Text('系统不允许直接读取所选文件夹（native 打开报 EPERM），需要先复制到应用目录一次')
+                .fontSize(11).fontColor('#D4A02A').width('80%').textAlign(TextAlign.Center).margin({ top: 10 })
+              Button('复制游戏文件到应用目录（约 13 GB）').width('74%').height(52).fontSize(15)
+                .fontWeight(FontWeight.Bold).backgroundColor('#8FBF7A').fontColor('#1A2A12')
+                .borderRadius(8).margin({ top: 8 })
+                .onClick(() => { this.mirrorGame(); })
+              if (this.copying) {
+                Text('复制中… 已处理 ' + this.copyDone.toString() + ' 个')
+                  .fontSize(11).fontColor('#C9B18A').margin({ top: 6 })
+              }
+              Button('导入配置文件夹（Saves / mods / ini）').width('74%').height(44).fontSize(13)
+                .backgroundColor('#4A3520').fontColor('#E8D9B8').borderRadius(6).margin({ top: 8 })
+                .onClick(() => { this.importConfig(); })
+            }
             Row({ space: 10 }) {
               Button('改配置文件夹').height(38).fontSize(12).fontColor('#C9B18A')
                 .backgroundColor('#4A3520').borderRadius(6).onClick(() => { this.setupStep = 0; })
