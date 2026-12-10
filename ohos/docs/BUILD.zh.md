@@ -26,6 +26,13 @@
 - 用 /root/build/mhgu-ohos/build_hap_fast.sh 的经验：构建目录全放 ext4，最终 HAP 拷回 D 盘。
 
 ## 已知坑
+- **core 链接必须带齐 OH 系统库**：-lnative_window -lohaudio -lohgame_controller.z -lohinputmethod
+  （外加 -lvulkan -lhilog_ndk.z -lace_napi.z -lz -lc++_shared -lm -ldl -lpthread）。
+  漏掉时 dlopen(libmhgucore.so) 因 OH_NativeWindow_CreateNativeWindowFromSurfaceId /
+  OH_InputMethodController_Attach / OH_GamePad_* 未解析而失败 → ArkTS 调 native probe 抛异常
+  → 返回 -99（不是 EPERM）→ 界面显示「游戏文件夹里没有 exefs/main（probe=-99）」。
+  排查：llvm-readelf -d libmhgucore.so | grep NEEDED 与能跑的版本逐条对比。
+- **NAPI 对象要先编再链**：build-napi-v2.sh 必须先跑（主脚本只链接 napi_*.o，全量重编清 obj 后会丢）。
 - 新上游 v3.2.0 的 runtime 与 v2（0.21.8）可能有差异；首次构建若报缺符号，对照 Makefile 的 RT_SRC/RT_CXX 清单。
 - core so 必须导出 main/core_start/core_touch/core_probe：不要加 -fvisibility=hidden（hidden+export-dynamic=导出全丢，dlsym 失败黑屏）。
 - SyscapTransform 偶发 Get outputpath failed：清 entry/build/default/intermediates/syscap 重试。
