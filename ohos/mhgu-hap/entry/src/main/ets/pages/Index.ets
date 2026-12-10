@@ -41,7 +41,6 @@ interface MhguNative {
   gamepad: (action: number, idx: number, val: number) => number;
   ime: (start: number) => number;
   probe: (dir: string) => number;
-  diag: (dir: string) => string;
   toggleMenu: () => number;
   isTextInput: () => number;
   setEnv: (key: string, value: string) => number;
@@ -245,7 +244,6 @@ struct Index {
        grant ends in "cannot load exefs/main". */
     if (this.sourceDir && !this.inGame) {
       // Direct read: the picked folder IS what the game opens, so probe exactly that one.
-      // Layered diagnostics: ArkTS reads through the file service (it holds the picker grant),
       // native reads with plain open(). Comparing the two tells a wrong path from a dead grant.
       let arkRc = 'ok';
       try {
@@ -257,7 +255,12 @@ struct Index {
       try { prc = this.mhgu.probe(this.sourceDir); }
       catch (e6) { prc = -99; this.uiLog('probe threw: ' + this.err(e6)); }
       this.uiLog('probe(' + this.sourceDir + ') = ' + prc.toString());
-      try { this.uiLog('diag: ' + this.mhgu.diag(this.sourceDir)); } catch (eB) { this.uiLog('diag threw: ' + this.err(eB)); }
+      if (prc === -1 || prc === -13) {
+        // Native open() of the picked tree is refused while ArkTS can read it: the path form needs
+        // the system-wide "all files access" grant, which is per app.
+        this.status = '无法直接读取游戏文件夹：请到 设置>应用>MHGU Recomp v2>文件管理 开启"所有文件访问"，再重新选择游戏文件夹';
+        this.uiLog('native open refused (probe=' + prc.toString() + '): all-files-access needed');
+      }
       this.dirValid = prc === 0;
       if (this.dirValid) {
         this.playDir = this.sourceDir;
@@ -577,7 +580,6 @@ struct Index {
     }
   }
 
-  // ---- diagnostics: runtime/host_input.c reads <files>/control.txt for commands ("shot <name>", "fill 1", ...).
   // "shot" saves the next presented window image as PNG under files/shots/, which tells a black picture
   // (the game renders black) apart from a picture that never reaches the screen (present/compositing).
   /* The TextInput reports the whole buffer; the game/overlay wants the edit. Appending sends the new

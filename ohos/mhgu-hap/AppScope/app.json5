@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "com.mhgu.relink.ohos",
+    "bundleName": "com.mhgu.recomp.v2",
     "vendor": "MHGU Recomp OHOS v2",
     "versionCode": 1000000,
     "versionName": "0.4.0",
