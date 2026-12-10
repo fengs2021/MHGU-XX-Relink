@@ -1,7 +1,6 @@
 // libmhgu.so：小 NAPI 入口（已验证模式），dlopen 核心库 libmhgucore.so
 #include <string.h>
 #include <stdio.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <dlfcn.h>
 #include <napi/native_api.h>
@@ -23,33 +22,10 @@ static int apply_surface_to_core(void) {
     return core_setSurface(g_sid, g_sw > 0 ? g_sw : 1208, g_sh > 0 ? g_sh : 680);
 }
 
-/* A file the player can read from the config folder: the stub's own diagnostics
-   (the ArkTS log lives in the same sandbox). */
-static void stub_log(const char *fmt, ...) {
-    char buf[1024];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    LOG("%{public}s", buf);
-    char path[1200];
-    snprintf(path, sizeof path, "%s/stub_start.log", g_files_dir[0] ? g_files_dir : "/data/storage/el2/base/haps/entry/files");
-    FILE *f = fopen(path, "a");
-    if (f) { fprintf(f, "%s\n", buf); fclose(f); }
-}
-
-static char g_core_err[512] = {0};
-
 static const char *load_core(void) {
     if (g_core) return NULL;
     g_core = dlopen("libmhgucore.so", RTLD_NOW | RTLD_GLOBAL);
-    if (!g_core) {
-        const char *e = dlerror();
-        snprintf(g_core_err, sizeof g_core_err, "%s", e ? e : "dlopen failed");
-        stub_log("dlopen libmhgucore.so failed: %s", g_core_err);
-        return g_core_err;
-    }
-    stub_log("dlopen libmhgucore.so ok");
+    if (!g_core) { const char *e = dlerror(); LOG("dlopen core failed: %{public}s", e ? e : "?"); return e ? e : "dlopen failed"; }
     return NULL;
 }
 
@@ -76,7 +52,7 @@ static napi_value j_start(napi_env env, napi_callback_info info) {
       if (df) { fprintf(df, "j_start argc=%zu files=%s game=%s sid=%s sw=%d sh=%d\n", argc, files, game, sid, sw, sh); fclose(df); } }
     if (sid[0]) { snprintf(g_sid, sizeof(g_sid), "%s", sid); g_sw = sw; g_sh = sh; }
     const char *err = load_core();
-    if (err) { stub_log("start: core load failed: %s", err); napi_create_string_utf8(env, err, NAPI_AUTO_LENGTH, &out); return out; }
+    if (err) { napi_create_string_utf8(env, err, NAPI_AUTO_LENGTH, &out); return out; }
     int sr = apply_surface_to_core();
     { FILE *df = fopen("/data/storage/el2/base/haps/entry/files/apply_surface.log", "a");
       if (df) { fprintf(df, "apply_surface sid=%s sw=%d sh=%d rc=%d\n", g_sid, g_sw, g_sh, sr); fclose(df); } }
@@ -208,40 +184,18 @@ static napi_value j_probe(napi_env env, napi_callback_info info) {
     /* The UI probes before the game starts, so the core library may not be loaded yet:
        load it here, otherwise every launch reports "not in the sandbox" and asks again. */
     if (!g_core) { const char *e0 = load_core(); (void)e0; }
-    char dir[1200] = {0}; size_t n = 0;
-    { size_t argc = 1; napi_value a[1] = {0};
-      if (napi_get_cb_info(env, info, &argc, a, NULL, NULL) == napi_ok && argc >= 1)
-          napi_get_value_string_utf8(env, a[0], dir, sizeof(dir), &n); }
     if (g_core) {
         int (*fn)(const char *) = (int (*)(const char *))dlsym(g_core, "core_probe");
-        if (!fn) { stub_log("dlsym core_probe missing"); rc = -98; }
-        else rc = fn(dir);
-    } else rc = -97;
-    stub_log("probe(%s) = %d", dir, rc);
+        if (fn) {
+            size_t argc = 1; napi_value a[1] = {0};
+            if (napi_get_cb_info(env, info, &argc, a, NULL, NULL) == napi_ok && argc >= 1) {
+                char dir[1200] = {0}; size_t n = 0;
+                napi_get_value_string_utf8(env, a[0], dir, sizeof(dir), &n);
+                rc = fn(dir);
+            }
+        }
+    }
     napi_create_int32(env, rc, &out); return out;
-}
-
-/* Diagnostics for the UI: is the core loaded, why not, and can native read the folder. */
-static napi_value j_diag(napi_env env, napi_callback_info info) {
-    char buf[1600];
-    size_t argc = 1; napi_value a[1] = {0};
-    char dir[1200] = {0};
-    if (napi_get_cb_info(env, info, &argc, a, NULL, NULL) == napi_ok && argc >= 1) {
-        size_t n = 0;
-        napi_get_value_string_utf8(env, a[0], dir, sizeof(dir), &n);
-    }
-    if (!g_core) load_core();
-    int rc = -97;
-    if (g_core) {
-        int (*fn)(const char *) = (int (*)(const char *))dlsym(g_core, "core_probe");
-        if (fn) rc = fn(dir);
-    }
-    snprintf(buf, sizeof buf, "core=%d dlerr=%s probe=%d dir=%s",
-             g_core ? 1 : 0, g_core_err[0] ? g_core_err : "-", rc, dir);
-    stub_log("diag: %s", buf);
-    napi_value out = NULL;
-    napi_create_string_utf8(env, buf, NAPI_AUTO_LENGTH, &out);
-    return out;
 }
 
 static napi_value j_gamepad(napi_env env, napi_callback_info info) {
@@ -356,7 +310,6 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"gamepad", NULL, j_gamepad, NULL, NULL, NULL, napi_default, NULL},
         {"ime", NULL, j_ime, NULL, NULL, NULL, napi_default, NULL},
         {"probe", NULL, j_probe, NULL, NULL, NULL, napi_default, NULL},
-        {"diag", NULL, j_diag, NULL, NULL, NULL, napi_default, NULL},
         {"toggleMenu", NULL, j_toggleMenu, NULL, NULL, NULL, napi_default, NULL},
         {"isTextInput", NULL, j_isTextInput, NULL, NULL, NULL, napi_default, NULL},
         {"setEnv", NULL, j_setEnv, NULL, NULL, NULL, napi_default, NULL},
