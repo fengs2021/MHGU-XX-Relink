@@ -21,6 +21,13 @@ $OHOS $TARGET -shared -fPIC -fuse-ld=lld "$OUT/mhgu_stub.o" -L$SYS -lace_napi.z 
 echo "libmhgu.so: $(stat -c%s "$OUT/libmhgu.so") bytes, modname: $(strings "$OUT/libmhgu.so" | grep -x mhgu | head -1)"
 # 2) stage so's into the HAP
 cp -f "$OUT/libmhgu.so" "$OUT/libmhgucore.so" "$OUT/libmhgugame.so" "$LIB/"
+# libc++_shared.so is NOT part of every OHOS image, and dlopen of libmhgu.so fails without it --
+# the ArkTS import then yields undefined and every mhgu.* call throws "Cannot read property ... of
+# undefined" (probe = -99). Keep a copy next to the other libs so the HAP always carries it.
+if [ ! -f "$LIB/libc++_shared.so" ]; then
+  cp -f "$WS/MHGU-Relink/ohos/mhgu-hap/entry/libs/arm64-v8a/libc++_shared.so" "$LIB/" 2>/dev/null \
+    || cp -f "$SYS/libc++_shared.so" "$LIB/"
+fi
 ls -la "$LIB"
 # 3) hvigor build (relink flow)
 rm -rf $BUILD && mkdir -p $BUILD
