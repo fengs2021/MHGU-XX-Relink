@@ -46,3 +46,14 @@ mhgu-hub.federation
 
 # Rust build output
 **/target/
+# OHOS build artifacts
+*.so
+*.hap
+generated/
+build/
+obj/
+ohos/mhgu-hap/entry/libs/
+ohos/mhgu-hap/entry/build/
+ohos/mhgu-hap/oh_modules/
+ohos/mhgu-hap/.hvigor/
+ohos/mhgu-hap/.cxx/
