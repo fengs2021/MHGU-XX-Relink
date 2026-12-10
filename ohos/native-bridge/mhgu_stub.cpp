@@ -224,6 +224,55 @@ static napi_value j_probe(napi_env env, napi_callback_info info) {
 /* padIdle() -> milliseconds since the last real controller event, -1 if none was ever seen.
    The launcher hides its on-screen controls while a physical pad is in use (both drive the same virtual
    gamepad, so they would fight each other). */
+/* The controller reports "in use / idle" from a runtime thread, so the JS side gets it through a
+   NAPI threadsafe function: the launcher registers a callback once and is called only when the state
+   actually changes. No polling anywhere in the hot path. */
+static napi_threadsafe_function g_pad_tsfn;
+
+static void pad_js_call(napi_env env, napi_value js_cb, void *context, void *data) {
+    (void)context;
+    if (!env || !js_cb) return;
+    napi_value argv[1];
+    napi_create_int32(env, (int)(intptr_t)data, &argv[0]);
+    napi_value undef;
+    napi_get_undefined(env, &undef);
+    napi_call_function(env, undef, js_cb, 1, argv, NULL);
+}
+
+/* stub-side bridge called by the runtime (core_setPadReporter) */
+static void stub_pad_report(int active) {
+    if (g_pad_tsfn) napi_call_threadsafe_function(g_pad_tsfn, (void *)(intptr_t)active, napi_tsfn_nonblocking);
+}
+
+/* setPadCallback(cb): cb(active) runs on the JS thread whenever a controller starts or stops being used. */
+static napi_value j_setPadCallback(napi_env env, napi_callback_info info) {
+    napi_value out = NULL;
+    size_t argc = 1; napi_value a[1] = {0};
+    if (napi_get_cb_info(env, info, &argc, a, NULL, NULL) != napi_ok || argc < 1) {
+        napi_create_int32(env, -1, &out); return out;
+    }
+    napi_valuetype t = napi_undefined;
+    napi_typeof(env, a[0], &t);
+    if (t != napi_function) { napi_create_int32(env, -2, &out); return out; }
+    if (g_pad_tsfn) { napi_release_threadsafe_function(g_pad_tsfn, napi_tsfn_release); g_pad_tsfn = NULL; }
+    napi_value name;
+    napi_create_string_utf8(env, "mhguPad", NAPI_AUTO_LENGTH, &name);
+    if (napi_create_threadsafe_function(env, a[0], NULL, name, 0, 1, NULL, NULL, NULL, pad_js_call,
+                                        &g_pad_tsfn) != napi_ok) {
+        g_pad_tsfn = NULL;
+        napi_create_int32(env, -3, &out); return out;
+    }
+    const char *e0 = load_core();
+    (void)e0;
+    if (g_core) {
+        void (*fn)(void (*)(int)) = (void (*)(void (*)(int)))dlsym(g_core, "core_setPadReporter");
+        if (fn) fn(stub_pad_report);
+        else { napi_create_int32(env, -4, &out); return out; }
+    } else { napi_create_int32(env, -5, &out); return out; }
+    napi_create_int32(env, 0, &out);
+    return out;
+}
+
 static napi_value j_padIdle(napi_env env, napi_callback_info info) {
     napi_value out = NULL;
     long rc = -1;
@@ -347,6 +396,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"setTouch", NULL, j_setTouch, NULL, NULL, NULL, napi_default, NULL},
         {"gamepad", NULL, j_gamepad, NULL, NULL, NULL, napi_default, NULL},
         {"padIdle", NULL, j_padIdle, NULL, NULL, NULL, napi_default, NULL},
+        {"setPadCallback", NULL, j_setPadCallback, NULL, NULL, NULL, napi_default, NULL},
         {"ime", NULL, j_ime, NULL, NULL, NULL, napi_default, NULL},
         {"probe", NULL, j_probe, NULL, NULL, NULL, napi_default, NULL},
         {"toggleMenu", NULL, j_toggleMenu, NULL, NULL, NULL, napi_default, NULL},

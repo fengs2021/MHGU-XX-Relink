@@ -43,6 +43,7 @@ interface MhguNative {
   setTouch: (action: number, nx: number, ny: number, id: number) => number;
   gamepad: (action: number, idx: number, val: number) => number;
   padIdle: () => number;
+  setPadCallback: (cb: (active: number) => void) => number;
   ime: (start: number) => number;
   probe: (dir: string) => number;
   toggleMenu: () => number;
@@ -137,7 +138,7 @@ struct Index {
       this.status = '模块诊断失败: ' + this.err(e);
     }
     this.loadTouchLayout();
-    this.startPadWatch();
+    this.registerPadCallback();
     this.loadDir();
     // Periodic log save: a sudden crash must cost at most ~30 s of logs (the user shares them from
     // the config folder). Runs while in game; the write itself goes through the folder URI.
@@ -876,28 +877,25 @@ struct Index {
   @State showGrid: boolean = false;
   @State slideCombo: boolean = true;
   // A physical pad in hand hides the on-screen controls (both drive the same virtual gamepad).
-  @State padActive: boolean = false;
-  private padTimer: number = -1;   // 滑动组合：按住一键滑到另一键 = 两者同时按下
+  @State padActive: boolean = false;   // 滑动组合：按住一键滑到另一键 = 两者同时按下
   private layoutDirty: boolean = false;
   private padReady: boolean = false;
 
-  /* Watch the controller: any GameControllerKit event within the last 8 s counts as "the pad is in use",
-     and the ArkUI controls hide while it is. They come back 8 s after the last pad event, so setting the
-     controller down returns the on-screen buttons without a menu. */
-  private startPadWatch(): void {
-    if (this.padTimer >= 0) return;
-    this.padTimer = setInterval(() => {
-      if (!this.inGame) { return; }
-      try {
-        const idle: number = this.mhgu.padIdle();
-        const active: boolean = idle >= 0 && idle < 8000;
-        if (active !== this.padActive) {
-          this.padActive = active;
-          this.uiLog('pad: ' + (active ? 'in use -> on-screen controls hidden' : 'idle -> on-screen controls shown'));
-          if (active) this.padReleaseAll();   // never leave a touch key held while the pad plays
-        }
-      } catch (e) { /* ignore */ }
-    }, 1000);
+  /* The runtime reports "controller in use / idle" the moment it changes (mhgu_stub.cpp turns the runtime's
+     push into a NAPI threadsafe callback), so there is no polling in the hot path: this runs only on the
+     transitions, at most twice per pickup. A pad hides the on-screen controls; setting it down 8 s later
+     brings them back. */
+  private registerPadCallback(): void {
+    try {
+      const rc: number = this.mhgu.setPadCallback((active: number) => {
+        const on: boolean = active !== 0;
+        if (on === this.padActive) return;
+        this.padActive = on;
+        this.uiLog('pad: ' + (on ? 'in use -> on-screen controls hidden' : 'idle -> on-screen controls shown'));
+        if (on) this.padReleaseAll();   // never leave a touch key held while the pad plays
+      });
+      this.uiLog('pad callback rc=' + rc.toString());
+    } catch (e) { this.uiLog('pad callback threw: ' + this.err(e)); }
   }
 
   private padAttach(): void {

@@ -129,6 +129,14 @@ extern "C" int core_imeStart(void);
 extern "C" int core_imeStop(void);
 
 /* Generic env switch for ArkTS-side diagnostics (e.g. MHGU_NO_AUDIO=1). */
+/* ---- controller presence, pushed to the launcher ------------------------------------------
+   runtime input threads report here when a physical pad starts or stops being used; the launcher
+   hands over a function that turns it into a JS callback (mhgu_stub.cpp, a threadsafe function), so
+   nothing has to poll. */
+static void (*g_pad_reporter)(int);
+extern "C" void core_setPadReporter(void (*fn)(int)) { g_pad_reporter = fn; }
+extern "C" void core_pad_report(int active) { if (g_pad_reporter) g_pad_reporter(active); }
+
 extern "C" int core_setEnv(const char *key, const char *value) {
     if (!key || !*key) return -1;
     setenv(key, value ? value : "", 1);

@@ -8,6 +8,8 @@
 #include <GameControllerKit/game_pad.h>
 #include <dlfcn.h>
 #include <math.h>
+#include <unistd.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -15,16 +17,44 @@
 extern "C" int core_gamepad(int action, int idx, int val);
 
 /* A physical controller in the player's hands makes the on-screen controls pointless (and worse, they fight
-   the pad: both drive the same virtual gamepad). Every event the Kit delivers stamps this, and the launcher
-   polls it to hide its own buttons while the pad is being used. */
-static uint64_t g_pad_last_ms;
+   the pad: both drive the same virtual gamepad). This is pushed, not polled: the first event after a quiet
+   spell reports "active" out to the launcher through the callback it registered, and a detached watchdog
+   reports "idle" again 8 s after the last event. Nothing runs while no controller is around. */
+static volatile int g_pad_active;
+static volatile uint64_t g_pad_last_ms;
 static uint64_t pad_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000);
 }
-static void note_pad_input(void) { g_pad_last_ms = pad_now_ms(); }
-extern "C" long core_pad_idle_ms(void) {   /* -1: no pad event seen yet */
+
+extern "C" void core_pad_report(int active);   // (native-bridge/core_entry.cpp -> the launcher's callback)
+#define PAD_IDLE_MS 8000
+
+static void *pad_watchdog(void *arg) {
+    (void)arg;
+    while (g_pad_active) {
+        usleep(500 * 1000);
+        if (!g_pad_active) return NULL;
+        if (pad_now_ms() - g_pad_last_ms < PAD_IDLE_MS) continue;
+        g_pad_active = 0;
+        core_pad_report(0);
+        return NULL;
+    }
+    return NULL;
+}
+
+static void note_pad_input(void) {
+    g_pad_last_ms = pad_now_ms();
+    if (g_pad_active) return;          // (already reported: no work per event)
+    g_pad_active = 1;
+    core_pad_report(1);
+    pthread_t t;
+    if (pthread_create(&t, NULL, pad_watchdog, NULL) == 0) pthread_detach(t);
+}
+
+/* Kept for the launcher's diagnostics page: milliseconds since the last controller event, -1 if none. */
+extern "C" long core_pad_idle_ms(void) {
     if (!g_pad_last_ms) return -1;
     return (long)(pad_now_ms() - g_pad_last_ms);
 }
