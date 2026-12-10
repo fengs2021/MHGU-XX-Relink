@@ -10,6 +10,7 @@ import { preferences } from '@kit.ArkData';
 import pasteboard from '@ohos.pasteboard';
 import mhguMod from 'libmhgu.so';
 import { PhoneControls } from '../components/PhoneControls';
+import { TouchKeySpec, defaultLayout, serialize as tlSerialize, deserialize as tlParse, } from '../components/TouchLayout';
 import { TouchKey } from '../components/TouchKey';
 
 class MhguSurfaceController extends XComponentController {
@@ -134,6 +135,7 @@ struct Index {
     } catch (e) {
       this.status = '模块诊断失败: ' + this.err(e);
     }
+    this.loadTouchLayout();
     this.loadDir();
     // Periodic log save: a sudden crash must cost at most ~30 s of logs (the user shares them from
     // the config folder). Runs while in game; the write itself goes through the folder URI.
@@ -866,6 +868,11 @@ struct Index {
      axis (a<N>); a comma list is a combo, pressed in order and released in reverse. */
   @State touchOn: boolean = true;
   @State touchFace: number = 0.55;
+  @State layoutJson: string = '';          // the saved layout (components/TouchLayout.ets format)
+  @State editing: boolean = false;         // edit mode: presses drag keys instead of playing
+  @State selIndex: number = -1;            // the key the editor acts on
+  @State showGrid: boolean = false;
+  private layoutDirty: boolean = false;
   private padReady: boolean = false;
 
   private padAttach(): void {
@@ -885,6 +892,83 @@ struct Index {
       if (kind === 'a') this.mhgu.gamepad(2, n, down ? 32767 : 0);
       else this.mhgu.gamepad(1, n, down ? 1 : 0);
     } catch (e) { this.uiLog('touch: ' + tok + ' err ' + this.err(e)); }
+  }
+
+  private async loadTouchLayout(): Promise<void> {
+    try {
+      const pref = await preferences.getPreferences(this.ctx, 'mhgu_touch');
+      const saved: string = await pref.get('layout', '') as string;
+      this.layoutJson = saved.length > 0 ? saved : tlSerialize(defaultLayout());
+    } catch (e) { this.layoutJson = tlSerialize(defaultLayout()); }
+  }
+
+  private async saveTouchLayout(): Promise<void> {
+    try {
+      const pref = await preferences.getPreferences(this.ctx, 'mhgu_touch');
+      await pref.put('layout', this.layoutJson);
+      await pref.flush();
+      this.layoutDirty = false;
+      this.status = '布局已保存';
+    } catch (e) { this.status = '布局保存失败: ' + this.err(e); }
+  }
+
+  private specList(): TouchKeySpec[] { return tlParse(this.layoutJson); }
+
+  private dragKey(index: number, dx: number, dy: number): void {
+    const list: TouchKeySpec[] = this.specList();
+    if (index < 0 || index >= list.length) return;
+    const k: TouchKeySpec = list[index];
+    k.x = Math.max(0.03, Math.min(0.97, k.x + dx / Math.max(1, this.viewW)));
+    k.y = Math.max(0.03, Math.min(0.97, k.y + dy / Math.max(1, this.viewH)));
+    this.layoutJson = tlSerialize(list);
+    this.layoutDirty = true;
+  }
+
+  private scaleSel(delta: number): void {
+    const list: TouchKeySpec[] = this.specList();
+    if (this.selIndex >= 0 && this.selIndex < list.length) {
+      for (let i = 0; i < list.length; i++) {
+        if (i === this.selIndex) list[i].factor = Math.max(0.4, Math.min(2.5, list[i].factor + delta));
+      }
+    } else {
+      for (let i = 0; i < list.length; i++) list[i].factor = Math.max(0.4, Math.min(2.5, list[i].factor + delta));
+    }
+    this.layoutJson = tlSerialize(list);
+    this.layoutDirty = true;
+  }
+
+  private toggleSelVisible(): void {
+    const list: TouchKeySpec[] = this.specList();
+    if (this.selIndex < 0 || this.selIndex >= list.length) { this.status = '先在编辑里点一个按键'; return; }
+    list[this.selIndex].on = !list[this.selIndex].on;
+    this.layoutJson = tlSerialize(list);
+    this.layoutDirty = true;
+  }
+
+  private resetLayout(): void {
+    this.layoutJson = tlSerialize(defaultLayout());
+    this.selIndex = -1;
+    this.layoutDirty = true;
+    this.status = '已恢复默认布局（记得保存）';
+  }
+
+  private async exportLayout(): Promise<void> {
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.layoutJson);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.status = '布局已复制到剪贴板';
+    } catch (e) { this.status = '导出失败: ' + this.err(e); }
+  }
+
+  private async importLayout(): Promise<void> {
+    try {
+      const data = await pasteboard.getSystemPasteboard().getData();
+      const text: string = data.getPrimaryText();
+      if (!text || text.indexOf('mhgu-touch-1') < 0) { this.status = '剪贴板里没有布局文本'; return; }
+      this.layoutJson = tlSerialize(tlParse(text));
+      this.layoutDirty = true;
+      this.status = '布局已导入（记得保存）';
+    } catch (e) { this.status = '导入失败: ' + this.err(e); }
   }
 
   private padKey(codes: string, down: boolean): void {
@@ -959,8 +1043,11 @@ struct Index {
       if (this.inGame && this.touchOn) {
         PhoneControls({
           areaW: this.viewW, areaH: this.viewH, face: this.touchFace,
+          layoutJson: this.layoutJson, editing: this.editing, selIndex: this.selIndex,
           onKey: (codes: string, down: boolean) => { this.padKey(codes, down); },
-          onStick: (side: number, x: number, y: number) => { this.padStick(side, x, y); }
+          onStick: (side: number, x: number, y: number) => { this.padStick(side, x, y); },
+          onDragKey: (i: number, dx: number, dy: number) => { this.dragKey(i, dx, dy); },
+          onSelectKey: (i: number) => { this.selIndex = i; }
         })
       }
       if (this.inGame) {
@@ -968,13 +1055,69 @@ struct Index {
           Button(this.touchOn ? '触屏 开' : '触屏 关').height(30).fontSize(11)
             .backgroundColor('#00000088').fontColor('#E8D9B8').borderRadius(6)
             .onClick(() => { this.touchOn = !this.touchOn; if (!this.touchOn) this.padReleaseAll(); })
-          Button('−').height(30).width(34).fontSize(13).backgroundColor('#00000088')
+          Button(this.editing ? '编辑中' : '编辑').height(30).fontSize(11)
+            .backgroundColor(this.editing ? '#B58A2ACC' : '#00000088')
+            .fontColor(this.editing ? '#2A1912' : '#E8D9B8').borderRadius(6)
+            .onClick(() => {
+              this.editing = !this.editing;
+              this.padReleaseAll();          // never leave a key held while the layout is edited
+              if (this.editing && this.layoutJson.length === 0) this.layoutJson = tlSerialize(defaultLayout());
+            })
+          Button('⛭').height(30).width(34).fontSize(13).backgroundColor('#00000088')
             .fontColor('#E8D9B8').borderRadius(6)
-            .onClick(() => { this.touchFace = Math.max(0.2, this.touchFace - 0.1); })
-          Button('+').height(30).width(34).fontSize(13).backgroundColor('#00000088')
-            .fontColor('#E8D9B8').borderRadius(6)
-            .onClick(() => { this.touchFace = Math.min(1.0, this.touchFace + 0.1); })
+            .onClick(() => { this.showGrid = !this.showGrid; })
         }.position({ x: 10, y: 10 })
+      }
+      if (this.inGame && this.showGrid) {
+        Column() {
+          ForEach([1, 2, 3, 4, 5, 6, 7, 8, 9], (i: number) => {
+            Divider().color('#40FFFFFF').position({ x: this.viewW * (i / 10), y: 0 }).width(1).height(this.viewH)
+          }, (i: number) => 'vg' + i.toString())
+          ForEach([1, 2, 3, 4, 5, 6, 7, 8, 9], (i: number) => {
+            Divider().color('#40FFFFFF').position({ x: 0, y: this.viewH * (i / 10) }).width(this.viewW).height(1)
+          }, (i: number) => 'hg' + i.toString())
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
+      }
+      if (this.inGame && this.editing) {
+        Column({ space: 6 }) {
+          Row({ space: 6 }) {
+            Button('− 缩放').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.scaleSel(-0.1); })
+            Button('+ 缩放').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.scaleSel(0.1); })
+            Button('− 透明').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.touchFace = Math.max(0.2, this.touchFace - 0.1); })
+            Button('+ 透明').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.touchFace = Math.min(1.0, this.touchFace + 0.1); })
+          }.width('100%')
+          Row({ space: 6 }) {
+            Button('显示/隐藏').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.toggleSelVisible(); })
+            Button('默认值').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.resetLayout(); })
+            Button('导出').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.exportLayout(); })
+            Button('导入').height(34).fontSize(12).layoutWeight(1).backgroundColor('#3A2A1A')
+              .fontColor('#E8D9B8').onClick(() => { this.importLayout(); })
+          }.width('100%')
+          Row({ space: 6 }) {
+            Button('取消').height(36).fontSize(13).layoutWeight(1).backgroundColor('#4A3520')
+              .fontColor('#C9B18A').onClick(() => {
+                this.editing = false;
+                this.showGrid = false;
+                this.loadTouchLayout();
+              })
+            Button('保存').height(36).fontSize(13).layoutWeight(1).backgroundColor('#D4A02A')
+              .fontColor('#2A1912').onClick(() => {
+                this.editing = false;
+                this.showGrid = false;
+                this.saveTouchLayout();
+              })
+          }.width('100%')
+          Text('拖动按键改位置 · 点选后缩放/显隐只作用于它').fontSize(10).fontColor('#C9B18A')
+        }
+        .width('96%').padding(8).backgroundColor('#1A0F0ADD').borderRadius(10)
+        .position({ x: this.viewW * 0.02, y: this.viewH * 0.62 })
       }
       if (!this.inGame && this.page === 'home') {
         // Minimal launcher. Two setup steps on first run (config folder, then game folder), then the
