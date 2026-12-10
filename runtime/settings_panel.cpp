@@ -3628,30 +3628,9 @@ void draw_dropdown(std::vector<Row> &options, float scale, float base) {
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
     ImGui::SetWindowFontScale(scale);
-#ifdef __OHOS__
-    /* A finger drag scrolls the window (there is no wheel on a phone), the way the portable build's list does:
-       once the drag passes a few pixels the press stops counting as a tap on the row under it. */
-    {
-        ImGuiIO &tio = ImGui::GetIO();
-        static float drag_from = 0; static bool dragging = false, moved = false;
-        auto *tw = ImGui::GetCurrentWindow();
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
-            drag_from = tio.MousePos.y; dragging = true; moved = false;
-        }
-        if (dragging && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (!moved && std::fabs(tio.MousePos.y - drag_from) > base * 0.5f) moved = true;
-            if (moved) {
-                tw->Scroll.y = std::clamp(tw->Scroll.y - tio.MouseDelta.y, 0.f, tw->ScrollMax.y);
-                tio.MouseDown[ImGuiMouseButton_Left] = false;   // (a drag is not a tap on the row)
-            }
-        } else if (dragging) { dragging = false; moved = false; }
-    }
-#endif
+
     draw_rows(options, true);
     s.dropdown.hovered = ImGui::IsWindowHovered();
-#ifdef __OHOS__
-    ImGui::PopStyleVar(2);
-#endif
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
@@ -3956,12 +3935,7 @@ void settings_panel(bool *open) {
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoResize);
     ImGui::SetWindowFontScale(scale);
-#ifdef __OHOS__
-    /* Finger-sized rows: ImGui's defaults are sized for a mouse, which on a 6.5" screen means missing the row
-       you aimed at. The padding is pushed for this window only and popped where it began. */
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, base * 0.55f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, base * 0.42f));
-#endif
+
     if (s.restore_scroll) {
         ImGui::SetScrollY(s.scroll);
         s.restore_scroll = false;

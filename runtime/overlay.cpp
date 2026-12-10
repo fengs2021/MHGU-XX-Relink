@@ -235,6 +235,7 @@ void overlay_menu_chord(void) {
     overlay_toggle_settings();
 }
 
+static bool g_finger_down;   // (a finger is on the menu: its drags scroll it)
 bool overlay_event(const SDL_Event *e) {
     if (!g_enabled) return false;
     if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && settings_panel_key((int)e->key.scancode)) return true;
@@ -257,8 +258,27 @@ bool overlay_event(const SDL_Event *e) {
     switch (e->type) {
     case SDL_EVENT_MOUSE_MOTION:
         v.kind = Ev::POS, v.x = e->motion.x * density, v.y = e->motion.y * density;
+#ifdef __OHOS__
+        /* A phone has no wheel, and a finger dragging a menu expects the list to scroll. Turn the drag's
+           vertical motion into wheel events here (not inside the panel's frame: touching ImGui's own
+           input state mid-frame is what made opening the menu crash). */
+        if (e->motion.which == SDL_TOUCH_MOUSEID && g_finger_down) {
+            static float wheel_acc;
+            wheel_acc += -e->motion.y * density;
+            if (wheel_acc >= 6.0f || wheel_acc <= -6.0f) {
+                Ev w = {};
+                w.kind = Ev::WHEEL;
+                w.x = 0;
+                w.y = wheel_acc > 0 ? 1.0f : -1.0f;
+                queue(w);
+                wheel_acc = 0;
+            }
+        }
+#endif
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (e->button.which == SDL_TOUCH_MOUSEID && e->button.button == SDL_BUTTON_LEFT)
+            g_finger_down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         static const int map[] = {-1, ImGuiMouseButton_Left, ImGuiMouseButton_Middle, ImGuiMouseButton_Right, 3, 4};
         if (e->button.button >= 6 || map[e->button.button] < 0) return true;
         v.kind = Ev::BUTTON, v.button = map[e->button.button], v.down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -1079,6 +1099,14 @@ static float frame_setup(ImGuiIO &io, uint32_t w, uint32_t h, uint64_t now) {
         ImGuiStyle &style = ImGui::GetStyle();
         style = g_base_style;
         style.ScaleAllSizes(scale);
+#ifdef __OHOS__
+        /* A fingertip is ~40 px wide, a mouse pointer one pixel: the menu's rows, tabs and scrollbar are sized
+           for a finger on this platform (the portable build's settings do the same). Done here, once with the
+           rest of the style, so no window has to push and pop anything mid-frame. */
+        style.FramePadding.y = std::max(style.FramePadding.y, 12.f * scale);
+        style.ItemSpacing.y = std::max(style.ItemSpacing.y, 9.f * scale);
+        style.ScrollbarSize = std::max(style.ScrollbarSize, 22.f * scale);
+#endif
         style.FontScaleDpi = scale;
         g_scale = scale;
     }
