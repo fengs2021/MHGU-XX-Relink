@@ -17,6 +17,9 @@ export struct TouchKey {
   onUp: (codes: string) => void = () => {};
   onDrag: (dx: number, dy: number) => void = () => {};
   onSelect: () => void = () => {};
+  // absolute finger position in the game area (vp), for the slide-combo hit test in PhoneControls
+  onMoveAbs: (x: number, y: number) => void = () => {};
+  onReleaseAbs: () => void = () => {};
 
   @State private pressed: boolean = false;
   private pointer: number = -1;
@@ -29,7 +32,10 @@ export struct TouchKey {
 
   private handle(event: TouchEvent): void {
     if (event.type === TouchType.Cancel) {
-      if (this.pointer >= 0) { if (!this.editing) this.onUp(this.codes); this.pointer = -1; this.pressed = false; }
+      if (this.pointer >= 0) {
+        if (!this.editing) { this.onUp(this.codes); this.onReleaseAbs(); }
+        this.pointer = -1; this.pressed = false;
+      }
       return;
     }
     event.changedTouches.forEach((t: TouchObject) => {
@@ -38,17 +44,23 @@ export struct TouchKey {
         this.pointer = t.id;
         this.lastX = t.x; this.lastY = t.y;
         this.onSelect();
-        if (!this.editing) { this.pressed = true; this.onDown(this.codes); }
+        if (!this.editing) {
+          this.pressed = true;
+          this.onDown(this.codes);
+          this.onMoveAbs(this.areaW * this.px - this.diam / 2 + t.x, this.areaH * this.py - this.diam / 2 + t.y);
+        }
       } else if (event.type === TouchType.Move && t.id === this.pointer) {
         if (this.editing) {
           const dx: number = t.x - this.lastX;
           const dy: number = t.y - this.lastY;
           this.lastX = t.x; this.lastY = t.y;
           this.onDrag(dx, dy);
+        } else {
+          this.onMoveAbs(this.areaW * this.px - this.diam / 2 + t.x, this.areaH * this.py - this.diam / 2 + t.y);
         }
       } else if (event.type === TouchType.Up && t.id === this.pointer) {
         this.pointer = -1;
-        if (!this.editing) { this.pressed = false; this.onUp(this.codes); }
+        if (!this.editing) { this.pressed = false; this.onUp(this.codes); this.onReleaseAbs(); }
       }
     });
   }

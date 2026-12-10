@@ -872,6 +872,7 @@ struct Index {
   @State editing: boolean = false;         // edit mode: presses drag keys instead of playing
   @State selIndex: number = -1;            // the key the editor acts on
   @State showGrid: boolean = false;
+  @State slideCombo: boolean = true;   // 滑动组合：按住一键滑到另一键 = 两者同时按下
   private layoutDirty: boolean = false;
   private padReady: boolean = false;
 
@@ -1044,6 +1045,7 @@ struct Index {
         PhoneControls({
           areaW: this.viewW, areaH: this.viewH, face: this.touchFace,
           layoutJson: this.layoutJson, editing: this.editing, selIndex: this.selIndex,
+          slideCombo: this.slideCombo,
           onKey: (codes: string, down: boolean) => { this.padKey(codes, down); },
           onStick: (side: number, x: number, y: number) => { this.padStick(side, x, y); },
           onDragKey: (i: number, dx: number, dy: number) => { this.dragKey(i, dx, dy); },
@@ -1063,6 +1065,9 @@ struct Index {
               this.padReleaseAll();          // never leave a key held while the layout is edited
               if (this.editing && this.layoutJson.length === 0) this.layoutJson = tlSerialize(defaultLayout());
             })
+          Button(this.slideCombo ? '滑动组合 开' : '滑动组合 关').height(30).fontSize(11)
+            .backgroundColor('#00000088').fontColor('#E8D9B8').borderRadius(6)
+            .onClick(() => { this.slideCombo = !this.slideCombo; this.padReleaseAll(); })
           Button('⛭').height(30).width(34).fontSize(13).backgroundColor('#00000088')
             .fontColor('#E8D9B8').borderRadius(6)
             .onClick(() => { this.showGrid = !this.showGrid; })
