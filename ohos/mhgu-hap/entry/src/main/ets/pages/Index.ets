@@ -41,6 +41,7 @@ interface MhguNative {
   gamepad: (action: number, idx: number, val: number) => number;
   ime: (start: number) => number;
   probe: (dir: string) => number;
+  diag: (dir: string) => string;
   toggleMenu: () => number;
   isTextInput: () => number;
   setEnv: (key: string, value: string) => number;
@@ -244,9 +245,19 @@ struct Index {
        grant ends in "cannot load exefs/main". */
     if (this.sourceDir && !this.inGame) {
       // Direct read: the picked folder IS what the game opens, so probe exactly that one.
+      // Layered diagnostics: ArkTS reads through the file service (it holds the picker grant),
+      // native reads with plain open(). Comparing the two tells a wrong path from a dead grant.
+      let arkRc = 'ok';
+      try {
+        const af = fs.openSync(this.sourceDir + '/exefs/main', fs.OpenMode.READ_ONLY);
+        fs.closeSync(af);
+      } catch (eA) { arkRc = 'fail:' + this.err(eA); }
+      this.uiLog('arkts exefs/main(' + this.sourceDir + ') = ' + arkRc);
       let prc = -99;
-      try { prc = this.mhgu.probe(this.sourceDir); } catch (e6) { prc = -99; }
+      try { prc = this.mhgu.probe(this.sourceDir); }
+      catch (e6) { prc = -99; this.uiLog('probe threw: ' + this.err(e6)); }
       this.uiLog('probe(' + this.sourceDir + ') = ' + prc.toString());
+      try { this.uiLog('diag: ' + this.mhgu.diag(this.sourceDir)); } catch (eB) { this.uiLog('diag threw: ' + this.err(eB)); }
       this.dirValid = prc === 0;
       if (this.dirValid) {
         this.playDir = this.sourceDir;
@@ -1009,7 +1020,7 @@ struct Index {
      EPERM for files under a picker-granted folder, which is exactly why the logs never landed there. */
   private saveLogsToConfig(): void {
     if (!this.configUri || this.configDir === this.ctx.filesDir) return;
-    const pairs: string[][] = [['ui.log', 'ui-log.txt'], ['mhgu.log', 'mhgu-log.txt']];
+    const pairs: string[][] = [['ui.log', 'ui-log.txt'], ['mhgu.log', 'mhgu-log.txt'], ['stub_start.log', 'stub-log.txt']];
     for (let i = 0; i < pairs.length; i++) {
       const src: string = this.filesDir + '/' + pairs[i][0];
       // path first, then uri: with a live grant the path form works (measured); the uri form covers the
