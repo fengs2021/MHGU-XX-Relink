@@ -17,8 +17,10 @@ JDK       ?= $(or $(call to_unix,$(JAVA_HOME)),/c/Android/jdk-21)
 API       := 29
 TRIPLE    := $(if $(filter x86_64,$(ABI)),x86_64,aarch64)-linux-android$(API)
 LLVM      := $(firstword $(wildcard $(NDK)/toolchains/llvm/prebuilt/*/bin))
+ifneq ($(MAKECMDGOALS),dist)
 ifeq ($(LLVM),)
 $(error no Android NDK in $(ANDROID_SDK)/ndk: install it (android sdk install ndk/<version>) or set NDK=)
+endif
 endif
 # (-fPIC: everything here goes into shared libraries; the NDK's default is -fPIE, for executables)
 CC        := $(LLVM)/clang --target=$(TRIPLE) -fPIC
