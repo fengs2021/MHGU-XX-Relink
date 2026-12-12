@@ -67,11 +67,26 @@
 | `menu` | 菜单 | + | 94%, 6% | 56 | 常显 |
 | `map` | 小地图 | 左摇杆按下 | 6%, 6% | 56 | 狩猎 |
 
-三种攻击布局（设置里选，默认 A）：
+默认「官方式」：**只留一枚大攻击键**，按住后四向滑动派生，和 MHP2G iOS / MHR NETFLIX 的做法一致；
+下表里 `atk2`、`atk3` 作为可选的第二、第三枚键（习惯手柄的玩家可开）。
 
-- **A 药丸**：斜向长条，上半 A、下半 X、中缝 X+A、根部 R。拇指滑动即可，最省屏幕。
-- **B 分离**：X/A/X+A/R 四个独立圆键，各自可拖。
-- **C 角落带**：沿右下角 U 形带，带内按位置分 X/A，拐角处 R。
+主攻击键的派生表：
+
+| 手势 | 输出 | MHGU 上的含义 |
+| --- | --- | --- |
+| 点按 / 按住 | X（按住不松） | 主攻击；按住即蓄力、持续推进连段 |
+| 上滑 | A | 副攻击（大剑横扫、双剑乱舞、铳枪炮击） |
+| 下滑 | X+A | 组合技（铳枪龙击炮、重弩蹲射、双剑突进） |
+| 左/右滑 | 摇杆左/右 + X | 走位斩、突进；方向留给摇杆，不额外占键 |
+| 上滑后按住 | 摇杆 0 + A 保持 | 乱舞、连射这类需要持续按住的副攻击 |
+
+其余功能键（R、B、Y、特殊攻击、狩技 1–3、道具条、锁定、菜单、地图）保持独立但靠近拇指弧线。
+
+三种攻击布局（设置里选，默认「官方式」单键）：
+
+- **A 官方式**（默认）：一枚大键 + 四向滑动派生；右上角可选加第二、第三枚键。
+- **B 药丸**：斜向长条，上半 A、下半 X、中缝 X+A、根部 R。
+- **C 分离**：X/A/X+A/R 四个独立圆键，各自可拖。
 
 规则：主键中心间距 ≥ 1.6 倍直径（防串招）；距屏幕边缘 ≥ 16dp（系统手势）；长屏（19.5:9 以上）
 左右列各向内侧收 2–3%，纵向按比例上移。
@@ -225,12 +240,60 @@ hud itembar 0.500 0.920 1.0
 
 ## 14. 分期
 
-- **MVP**：固定摇杆、药丸布局、X/A/X+A/R/B/Y、特殊攻击、狩技 1–3、道具条、菜单、镜头拖动、布局存盘。
+- **MVP**：固定摇杆、官方式主攻击键（四向滑动）、R/B/Y、特殊攻击、狩技 1–3、道具条、菜单、镜头拖动、布局存盘。
 - **第二阶段**：锁定、跑锁定、瞄准态、蹲射、HUD 编辑、左右手镜像、震动、预设。
 - **第三阶段**：分离/角落布局、上下文键、手柄接管动画、图标主题。
 
 ## 15. 与参考实现的关系
-
 `gu-native` 的触屏（`runtime/touch.cpp`）证明了这套骨架在 MHGU 上可行：固定摇杆 + 跑锁定、全屏拖动镜头、
 药丸/分离/角落三种攻击布局、按 Control Type 发狩技、道具条滑动、HUD 编辑。我们采用同样的交互结论，
 实现与代码自写；不引入它的资源或许可文本。
+
+## 16. 代码拆分
+
+新增三个文件，桌面端不编译：
+
+```text
+runtime/touch.h    公开 C API（host_input.c、overlay.cpp、settings_panel.cpp 用）
+runtime/touch.c    手指 → 按钮位/摇杆/镜头增量；布局读写；命中测试；派生状态机
+runtime/touch_draw.cpp   ImGui 绘制与布局编辑器（背景 draw list）
+```
+
+`touch.h` 的接口与 `host_input.c` 的合并点：
+
+```c
+bool touch_event(const SDL_Event *e);          // SDL_EVENT_FINGER_*：true 表示触屏层吃掉了
+void touch_input(uint64_t *buttons, int *lx, int *ly, float *cam_dx, float *cam_dy);  // 每帧，input_set 之前
+void touch_draw(float w, float h);             // overlay.cpp，游戏之后、菜单之前
+void touch_edit_begin(void);                   // 设置页「编辑布局」
+```
+
+数据结构（`touch.c` 内部）：
+
+```c
+typedef struct { const char *id; uint64_t mask; float x, y, r, scale; uint8_t show; } TouchButton;
+typedef struct { SDL_FingerID id; float x0, y0, x, y; uint64_t t0; int ctl; bool locked; uint8_t dir; } TouchFinger;
+typedef struct { TouchButton b[32]; int n; TouchFinger f[10]; int nf; } TouchState;
+```
+
+事件流：
+
+1. `host_input.c` 的事件循环里 `if (touch_event(&e)) continue;`，手指事件不再进 `SDL_HINT_TOUCH_MOUSE_EVENTS`。
+2. 每帧在 `input_set` 之前 `touch_input(...)`：命中测试 → 按钮位 OR 进 `buttons`；摇杆写 `lx/ly`；
+   右半屏拖动写 `cam_dx/cam_dy`（与鼠标走同一条 `mousecam.c` 路径）。
+3. `overlay.cpp` 在游戏绘制之后调用 `touch_draw`，透明背景层，按钮按下态只改颜色与半径。
+4. 设置页与布局编辑器读写 `[Touch]` 与 `touch_layout.ini`，预览即用同一套绘制。
+
+图标渲染（不引入图片解码器）：构建时把 SVG 展平成折线表，生成 `runtime/touch_icons.h`
+（每枚图标几十个点，`float` 数组），运行时用 `ImDrawList::AddPolyline/AddCircle` 画，任意 DPI 都清晰。
+生成脚本放 `tools/touch_icons.py`，源文件就是 `extras/touch-icons/svg/*.svg`。
+
+状态检测（能不做就不做）：
+
+- **菜单/输入框**：`menuptr.c` 与 `textinput.c` 已有判定，用它们隐藏 L0–L2。
+- **是否在狩猎**：先用「有任务画面」的现有 hook（`hle/` 里已有任务状态的地方），没有就 MVP 阶段常显，
+  只把攻击组在菜单里置灰。
+- **拔刀/纳刀**：不检测——X 在纳刀时就是拔刀斩，交给游戏。
+
+实现顺序：`touch.c` + `host_input.c` 合并 + ImGui 绘制（能点按出键）→ 摇杆与镜头 → 滑动派生 →
+布局/设置/存盘 → 道具条、狩技、锁定 → 编辑器与预设。每一步都先过 `tests/test_touch.c` 的合成事件。
