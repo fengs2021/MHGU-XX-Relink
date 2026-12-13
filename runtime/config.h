@@ -11,6 +11,16 @@ extern "C" {
 enum { DISPLAY_WINDOWED, DISPLAY_FULLSCREEN, DISPLAY_BORDERLESS };
 enum { FACE_POSITION, FACE_LABEL };
 enum { COMBO_LENIENT, COMBO_STRICT };  // [Controls] ComboInputWindow (runtime/hle/combowin.c)
+enum { TOUCH_AUTO, TOUCH_ON, TOUCH_OFF };
+// The game's buttons, for showing each on the screen or not ([Touch] Show*: runtime/touch.cpp)
+enum { TB_ATTACKS, TB_DODGE, TB_GUARD, TB_SHEATHE, TB_PLUS, TB_MINUS, TB_DPAD, TB_L, TB_ZL, TB_ZR, TB_L3, TB_R3, TB_STICK,
+       TB_RANGED, TB_FIRE, TB_SECOND, TB_AIM, TB_RSPECIAL, TB_AMMO, TB_ITEM_ARROWS, TB_MENU_ZL, TB_MENU_ZR, TB_COUNT };
+#define TOUCH_SHOW_DEFAULT {1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0}
+#define TOUCH_COMBOS 6
+// a controller's buttons a combined button can be on (the less used ones)
+enum { PADB_NONE, PADB_L3, PADB_R3, PADB_MINUS, PADB_GUIDE, PADB_MISC, PADB_PADDLE1, PADB_PADDLE2, PADB_PADDLE3, PADB_PADDLE4,
+       PADB_TOUCHPAD, PADB_COUNT };
+
 enum { MENU_CONFIRM_ORIGINAL, MENU_CONFIRM_SOUTH, MENU_CONFIRM_EAST };
 enum { FXAA_ORIGINAL, FXAA_311 };  // [Anti-aliasing] FXAAMode (runtime/nvn/vulkan/exec.c)
 enum { AUDIO_OUT_STEREO, AUDIO_OUT_51 };  // [Audio] Output (runtime/services/audio.c)
@@ -155,6 +165,17 @@ typedef struct {
     int discord;              // [Discord] RichPresence: what you play, on your Discord profile (runtime/net/discord.c)
     int discord_hunter;       // [Discord] ShowHunter: your hunter's name and HR there too (runtime/hle/presence.c)
     int show_fps;             // [Performance] ShowFPS: the frame rate in a box on the screen (runtime/overlay.cpp)
+    int touch_controls;       // [Touch] Buttons: TOUCH_*, the controls on the screen (runtime/touch.cpp)
+    int touch_hud;            // [Touch] MoveHUD: the HUD moves out of the thumbs' way while they show (nvn/vulkan/exec.c)
+    float touch_camera;       // [Touch] CameraSpeed: the camera's turn for a drag (1: about 90 degrees a screen height)
+    float touch_opacity;      // [Touch] Opacity: of the controls, 20 .. 100 percent
+    int touch_vibration;      // [Touch] Vibration: a short tick when a touch control is pressed (runtime/haptics.c)
+    int phone_rumble;         // [Controls] PhoneRumble: the game's rumble on the phone's vibrator too (runtime/haptics.c)
+    int lock_on;              // [Controls] LockOn: the camera stays on the monster, and with it a bow's or gun's shots (touch.cpp)
+    int touch_show[TB_COUNT]; // [Touch] Show*: which of the game's buttons are on the screen in a hunt (runtime/touch.cpp)
+    char touch_combo[TOUCH_COMBOS][64];  // [Touch] Combo1..: the game's buttons one screen button presses together
+                                         // ("A+X"; config_combo_mask); "" none
+    int touch_combo_pad[TOUCH_COMBOS];   // [Touch] Combo1Pad..: PADB_*, a controller's button that does the same
     int menu_chord;           // [Controls] MenuChord: Plus + Minus together open the settings menu (runtime/host_input.c)
     int title_back_exit;      // [Controls] TitleBackExit: B on the title screen's Main Menu asks to quit (runtime/hle/title_exit.c)
     int kbm_prompts;          // [Controls] KeyboardPrompts: the game's button glyphs show keys and mouse buttons (hle/prompts.c)
@@ -283,6 +304,18 @@ float config_live_mouse_sensitivity_y(void);
 int config_live_mouse_invert_y(void);
 float config_live_mouse_smoothing(void);
 int config_live_mouse_capture(void);
+uint32_t config_combo_mask(const char *text);  // "A+X" -> the BTN_* bits, 0 if there is nothing or anything else in it
+void config_combo_text(uint32_t mask, char *out, size_t size);  // and back
+int config_live_touch_controls(void);  // [Touch] (runtime/touch.cpp)
+int config_live_touch_hud(void);
+int config_live_lock_on(void);
+int config_live_touch_show(int button);        // TB_*
+uint32_t config_live_touch_combo(int index);   // its buttons (config_combo_mask)
+int config_live_touch_combo_pad(int index);    // PADB_*
+float config_live_touch_camera(void);
+float config_live_touch_opacity(void);
+int config_live_touch_vibration(void);  // [Touch] Vibration
+int config_live_phone_rumble(void);     // [Controls] PhoneRumble
 int config_live_menu_mouse(void);  // [Mouse] MenuMouse (any thread)
 int config_live_mouse_input(void);  // [Mouse] MouseInput (any thread)
 enum { MOUSE_CAPTURE_CLICK, MOUSE_CAPTURE_HUNT };  // a click in the window captures the mouse; or a hunt does as well

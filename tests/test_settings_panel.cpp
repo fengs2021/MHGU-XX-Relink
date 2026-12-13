@@ -21,6 +21,8 @@
 static int requested;
 extern "C" const char *g_game_dir = "obj/settings-test/game";  // (modorder.c compares archives with the game's)
 extern "C" volatile uint64_t g_present_count = 0;  // (runtime/ui.c's frame counter: config.c's model previews read it)
+extern "C" void touch_edit_begin(void) {}
+extern "C" void touch_edit_cancel(void) {}
 extern "C" void ui_request_action(bool restart) { requested = restart ? 2 : 1; }
 extern "C" bool ui_action_failed(void) { return false; }
 extern "C" int host_input_last_device(void) { return 0; }
@@ -299,6 +301,22 @@ int main() {
     assert(!settings_panel_dirty() && opened);
     tab();
     selected("controller");
+    down_to("touch.buttons");
+    confirm();
+    selected("tb.0");
+    down_to("tc.0");
+    confirm();
+    selected("ce.0");
+    confirm();
+    back();
+    selected("tc.0");
+    assert(settings_panel_dirty());
+    confirm();
+    confirm();  // toggle the same button back off
+    back();
+    back();
+    selected("touch.buttons");
+    assert(!settings_panel_dirty());
     // The Keybinds submenu: a key chosen for B, then a mouse button as its second; the recomp's own keys refused
     press(ImGuiKey_Home);
     down_to("keybinds");

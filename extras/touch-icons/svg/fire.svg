@@ -1,0 +1,6 @@
+<!-- touch icon: fire (MiniMax M4) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<line x1="4" y1="12" x2="19" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<polyline points="19,8 21.5,12 19,16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<polyline points="3,9 5.8,12 3,15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

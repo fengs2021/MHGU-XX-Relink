@@ -20,6 +20,7 @@
 
 #include "../hle.h"
 #include "itembar.h"
+#include "mousecam.h"
 
 #define FN_ITEM_BAR      0x4f7f38u  // the player's item bar handler (r0 = the player)
 #define FN_PL_IS_LOCAL   0x47bcd0u  // (player) 1: the handler goes on
@@ -100,6 +101,7 @@ static void turn(Cpu *c, uint32_t pl, const Bar *b) {
 static void item_bar(Cpu *c) {
     uint32_t pl = c->r[0];
     fnhook_call_original(c, FN_ITEM_BAR);
+    mousecam_lock_shot();
     uint32_t vt = sane(pl) ? LD32(pl) : 0;
     if (vt && LD32(vt + VF_PROWLER_BAR) == FN_PROWLER_BAR) return;  // (a Palico: prowler_bar's, right after this)
     turn(c, pl, &HUNTER);

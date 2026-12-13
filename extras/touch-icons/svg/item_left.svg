@@ -1,0 +1,8 @@
+<!-- touch icon: item_left (MiniMax M4) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<circle cx="6" cy="16.4" r="2.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<line x1="6" y1="13.7" x2="6" y2="11.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<line x1="4.7" y1="10.9" x2="7.3" y2="10.9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<polyline points="14.6,6.6 10.8,12 14.6,17.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<polyline points="19.8,6.6 16.0,12 19.8,17.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

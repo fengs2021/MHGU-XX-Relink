@@ -32,6 +32,7 @@ int main(int argc, char **argv) {
           "AspectRatio = 21:9\r\nFOV = 1.1 ; camera comment\r\n"
           "[Performance]\r\nFPS = 60\r\nFrameRate = 60\r\n[Monster HP]\r\nQuest101 = 0.6\r\nQuest102 = 1, 2, 3, 4\r\n"
           "[Upscaler]\r\nUpscaler = FSR4\r\nMethod = SGSR2\r\n"  // (FSR 4's old line is ignored and kept like any unknown line)
+          "[Touch]\r\nButtons = On\r\nOpacity = 55\r\nCombo1 = A+X\r\nMoveHUD = Off\r\n"
           "[Future section]\r\nFutureOption = preserve-me", f);
     fclose(f);
     set_env("MHGU_CONFIG", path);
@@ -41,6 +42,16 @@ int main(int argc, char **argv) {
     Config initial = g_config;
     config_load();
     Config c = config_editable();
+    assert(config_live_phone_rumble());
+    assert(config_live_touch_controls() == TOUCH_ON && !config_live_touch_hud());
+    assert(fabsf(config_live_touch_opacity() - 0.55f) < 0.001f && config_live_touch_combo(0) == 5);
+    assert(!config_combo_mask("A+") && !config_combo_mask("B+invalid"));
+    char combo[sizeof c.touch_combo[0]];
+    config_combo_text(0xffff, combo, sizeof combo);
+    assert(config_combo_mask(combo) == 0xffff);
+    config_combo_text(0xffff, combo, 2);
+    assert(!strcmp(combo, "A"));
+    config_combo_text(0xffff, NULL, 0);
     assert(c.width == 0 && c.height == 0 && c.render_w == 0 && c.render_h == 0);
     assert(fabsf(c.fov - 1.1f) < 0.001f);
     assert(g_config.width == 900 && fabsf(g_config.fov - 1.6f) < 0.001f);
@@ -50,11 +61,14 @@ int main(int argc, char **argv) {
     Config volume_only=c; volume_only.volume=35;
     char error[256];
     assert(config_save(&volume_only,error,sizeof error));
+    volume_only.phone_rumble = 0;
+    assert(config_save(&volume_only,error,sizeof error) && !config_live_phone_rumble());
     assert(fabsf(config_live_fov()-1.6f)<0.001f && fabsf(config_live_fps()-144.5f)<0.001f);
     float camera_before=camera_fovy(0.5f,g_render_aspect);
     c.menu_confirm = MENU_CONFIRM_SOUTH; c.menu_scale = 170; c.fps = 120; c.fov = 1.2f; c.volume = 25; c.confirm_exit = 0; c.language = 1; c.button_icons = 2;
     c.fxaa=0; c.msaa=4; c.vsync=0; c.face_buttons=FACE_LABEL; c.background_input=0; c.mouse_sensitivity=2.5f; c.mouse_sensitivity_y=1.5f; c.mouse_invert_y=1; c.mouse_smoothing=0.5f; c.mouse_capture=MOUSE_CAPTURE_HUNT;
     assert(config_save(&c,error,sizeof error) && !config_restart_required(&c));
+    assert(config_live_phone_rumble());
     assert(config_live_fps()==120 && fabsf(config_live_fov()-1.2f)<0.001f);
     assert(config_live_msaa()==4 && !config_live_vsync() && !config_live_fxaa());
     assert(config_live_face_buttons()==FACE_LABEL && !config_live_background_input());

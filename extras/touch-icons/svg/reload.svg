@@ -1,0 +1,6 @@
+<!-- touch icon: reload (MiniMax M4) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect x="7.5" y="12.5" width="9" height="8" rx="1.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M5 10A7.5 7.5 0 0 1 19 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <polyline points="16.6,8.2 19,10.6 21.4,8.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

@@ -1,0 +1,7 @@
+<!-- touch icon: x_attack (MiniMax M4) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<polygon points="16.5,3 18.5,5 18.5,12.5 14.5,12.5 14.5,5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<line x1="12.5" y1="12.5" x2="20.5" y2="12.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<line x1="16.5" y1="12.5" x2="16.5" y2="16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<line x1="8" y1="5" x2="8" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

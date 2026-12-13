@@ -27,6 +27,7 @@
 // runs: a host layer there notes the time.
 //   MHGU_LOG_AUTOJOIN=1   log each step
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -96,7 +97,7 @@ static struct {
     uint32_t place;  // the hub's place: 0 the Hub, 1 the Pub
 } J;
 static uint32_t g_params, g_result, g_info;  // guest memory: the join's params, a request's result, the hub's info
-static uint64_t g_town_ns;  // the last time the town's walking update ran (game thread)
+static _Atomic uint64_t g_town_ns;  // the last time the town's walking update ran (game thread)
 static bool g_log;
 
 static uint32_t call4(struct Cpu *c, uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
@@ -113,6 +114,8 @@ static void town_walk(struct Cpu *c) {
     g_town_ns = plat_now_ns();
     fnhook_call_next(c, FN_TOWN_WALK);
 }
+
+uint64_t town_walk_ns(void) { return g_town_ns; }
 
 static bool in_town(void) {
     uint32_t gc = LD32(G_GAMECONTROL);

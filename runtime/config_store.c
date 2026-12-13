@@ -72,6 +72,9 @@ static SDL_AtomicInt menu_chord = {1};
 static SDL_AtomicInt title_back_exit = {1};
 // [Mouse]
 static SDL_AtomicInt live_mouse, live_mouse_y, live_mouse_invert, live_mouse_smooth, live_mouse_capture;
+static SDL_AtomicInt live_touch, live_touch_hud, live_touch_show[TB_COUNT], live_touch_combo[TOUCH_COMBOS],
+                     live_touch_combo_pad[TOUCH_COMBOS], live_touch_cam, live_touch_opacity, live_lock_on,
+                     live_touch_vibration, live_phone_rumble;
 static SDL_AtomicInt live_menu_mouse = {1}, live_mouse_input = {1};
 // [Keybinds]
 static SDL_AtomicInt live_binds[BINDS][BIND_KEYS];
@@ -128,6 +131,18 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->mouse_invert_y != saved.mouse_invert_y) SDL_SetAtomicInt(&live_mouse_invert, c->mouse_invert_y);
     if (all || c->mouse_smoothing != saved.mouse_smoothing) set_float(&live_mouse_smooth, c->mouse_smoothing);
     if (all || c->mouse_capture != saved.mouse_capture) SDL_SetAtomicInt(&live_mouse_capture, c->mouse_capture);
+    if (all || c->touch_controls != saved.touch_controls) SDL_SetAtomicInt(&live_touch, c->touch_controls);
+    if (all || c->touch_hud != saved.touch_hud) SDL_SetAtomicInt(&live_touch_hud, c->touch_hud);
+    for (int i = 0; i < TB_COUNT; i++) SDL_SetAtomicInt(&live_touch_show[i], c->touch_show[i]);
+    for (int i = 0; i < TOUCH_COMBOS; i++) {
+        SDL_SetAtomicInt(&live_touch_combo[i], (int)config_combo_mask(c->touch_combo[i]));
+        SDL_SetAtomicInt(&live_touch_combo_pad[i], c->touch_combo_pad[i]);
+    }
+    if (all || c->lock_on != saved.lock_on) SDL_SetAtomicInt(&live_lock_on, c->lock_on);
+    if (all || c->touch_camera != saved.touch_camera) set_float(&live_touch_cam, c->touch_camera);
+    if (all || c->touch_opacity != saved.touch_opacity) set_float(&live_touch_opacity, c->touch_opacity / 100.0f);
+    if (all || c->touch_vibration != saved.touch_vibration) SDL_SetAtomicInt(&live_touch_vibration, c->touch_vibration);
+    if (all || c->phone_rumble != saved.phone_rumble) SDL_SetAtomicInt(&live_phone_rumble, c->phone_rumble);
     if (all || c->menu_mouse != saved.menu_mouse) SDL_SetAtomicInt(&live_menu_mouse, c->menu_mouse);
     if (all || c->mouse_input != saved.mouse_input) SDL_SetAtomicInt(&live_mouse_input, c->mouse_input);
     if (all || c->draw_distance != saved.draw_distance) set_float(&live_draw, c->draw_distance);
@@ -256,6 +271,39 @@ float config_live_mouse_sensitivity_y(void) { return get_float(&live_mouse_y); }
 int config_live_mouse_invert_y(void) { return SDL_GetAtomicInt(&live_mouse_invert); }
 float config_live_mouse_smoothing(void) { return get_float(&live_mouse_smooth); }
 int config_live_mouse_capture(void) { return SDL_GetAtomicInt(&live_mouse_capture); }
+int config_live_touch_controls(void) { return SDL_GetAtomicInt(&live_touch); }
+int config_live_touch_hud(void) { return SDL_GetAtomicInt(&live_touch_hud); }
+int config_live_lock_on(void) { return SDL_GetAtomicInt(&live_lock_on); }
+int config_live_touch_show(int button) { return SDL_GetAtomicInt(&live_touch_show[button]); }
+uint32_t config_live_touch_combo(int index) { return (uint32_t)SDL_GetAtomicInt(&live_touch_combo[index]); }
+int config_live_touch_combo_pad(int index) { return SDL_GetAtomicInt(&live_touch_combo_pad[index]); }
+
+// The names of a combined button's parts, in BTN_* order (hle/input.h)
+static const char *const COMBO_NAMES[16] = {"A", "B", "X", "Y", "L3", "R3", "L", "R", "ZL", "ZR", "Plus", "Minus", "Left", "Up", "Right", "Down"};
+uint32_t config_combo_mask(const char *text) {
+    uint32_t mask = 0;
+    while (*text) {
+        const char *end = strchr(text, '+');
+        size_t n = end ? (size_t)(end - text) : strlen(text);
+        bool known = false;
+        for (int i = 0; i < 16; i++)
+            if (strlen(COMBO_NAMES[i]) == n && !strncmp(text, COMBO_NAMES[i], n)) mask |= 1u << i, known = true;
+        if (!known || (end && !end[1])) return 0;
+        text += n + (end ? 1 : 0);
+    }
+    return mask;
+}
+void config_combo_text(uint32_t mask, char *out, size_t size) {
+    size_t n = 0;
+    if (!size) return;
+    out[0] = 0;
+    for (int i = 0; i < 16 && n < size; i++)
+        if (mask >> i & 1) n += (size_t)snprintf(out + n, size - n, "%s%s", n ? "+" : "", COMBO_NAMES[i]);
+}
+float config_live_touch_camera(void) { return get_float(&live_touch_cam); }
+float config_live_touch_opacity(void) { return get_float(&live_touch_opacity); }
+int config_live_touch_vibration(void) { return SDL_GetAtomicInt(&live_touch_vibration); }
+int config_live_phone_rumble(void) { return SDL_GetAtomicInt(&live_phone_rumble); }
 int config_live_menu_mouse(void) { return SDL_GetAtomicInt(&live_menu_mouse); }
 int config_live_mouse_input(void) { return SDL_GetAtomicInt(&live_mouse_input); }
 float config_live_draw_distance(void) { return get_float(&live_draw); }

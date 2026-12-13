@@ -66,6 +66,7 @@ bool ldn_invite_current(uint32_t gen);  // that invite is still the one, found a
 void ldn_scan_invite_only(bool on);     // the game's searches give only the invited hub (at row 0)
 int ldn_scan_rows(void);                // how many networks the last search gave the game
 struct Cpu;
+uint64_t town_walk_ns(void);  // latest walking update, also used by the touch controls
 void autojoin_init(void);               // the game joins invited hubs by itself (runtime/hle/autojoin.c)
 void autojoin_tick(struct Cpu *c);      // game thread, each frame (its input polling)
 bool ldn_join_secret(char *out, size_t size);   // Discord's join secret for our hub ("ABCD-EFGH@server")

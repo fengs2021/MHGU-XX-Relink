@@ -25,6 +25,9 @@
 #include <string>
 #include <vector>
 
+#ifdef MHGU_CLOUD_WINDOWS
+#include "cloud_panel.h"
+#endif
 #include "imgui.h"
 #include "imgui_internal.h"  // (the Forge window's Cancel: ImGui's active item, popups and nav window)
 // stb_truetype's own copy (ImGui's is static to imgui_draw.cpp): a font file is checked with it before ImGui gets it,
@@ -70,6 +73,7 @@ extern "C" {
 #include "hle/chat.h"
 #include "settings_locale.h"
 #include "settings_panel.h"
+#include "touch.h"
 
 extern "C" volatile uint64_t g_present_count;  // (runtime/rt.h: frames the game presented)
 
@@ -1156,7 +1160,7 @@ void overlay_frame(void *cpu) {
     bool hdr_stats = false;
 #endif
     bool paused = pause_held();
-    if (!open && !free_render && !notice && !chat && !fps && !loading && !hdr_stats && !paused) {  // (nothing to draw)
+    if (!open && !free_render && !notice && !chat && !fps && !loading && !hdr_stats && !paused && !touch_drawn()) {  // (nothing to draw)
         std::lock_guard<std::mutex> l(g_snap_lock);
         if (g_snap.Valid) snap_clear();
         apply_input(io);  // (keep the queue short)
@@ -1165,6 +1169,17 @@ void overlay_frame(void *cpu) {
     }
     uint32_t w = g_disp_w, h = g_disp_h;
     if (!w || !h) return;
+#ifdef MHGU_CLOUD_WINDOWS
+    // The bundled subset lacks some cloud labels and names. Merge before NewFrame.
+    static ImFont *cloud_font;
+    if (cloud_visible() && g_ui_font && cloud_font != g_ui_font) {
+        cloud_font = g_ui_font;
+        if (!g_ui_font->IsGlyphInFont(0x6CA7) || !g_ui_font->IsGlyphInFont(0x8D26)) {
+            FontFile f = han_font_find();
+            if (!f.path.empty()) font_merge(g_ui_font, f.path.c_str(), f.font_no);
+        }
+    }
+#endif
     language_font_merge(settings_panel_language());  // (the menu's language as picked, before Save too)
     float scale = frame_setup(io, w, h, now);
     apply_input(io);
@@ -1183,6 +1198,7 @@ void overlay_frame(void *cpu) {
     if (!under) settings_panel_before_frame(g_settings_open);
     ImGui::NewFrame();
     if (!under) {
+        if (touch_drawn()) touch_draw((float)w, (float)h);
         bool settings = g_settings_open;
         settings_panel(&settings);
         if (settings_panel_confirming()) settings = true;

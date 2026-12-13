@@ -1,6 +1,6 @@
 # 触屏按键图标
 
-`docs/TOUCH-CONTROLS.md` 的按键图标：14 枚、24×24 线稿，白色前景 + 透明底，供 IMGUI 当纹理用。
+`docs/TOUCH-CONTROLS.md` 的按键图标：24×24 线稿，白色前景 + 透明底，供 IMGUI 当纹理用。
 
 ## 文件
 
@@ -12,6 +12,10 @@
 
 id：`attack` `dodge` `guard` `sheathe` `special` `art1` `art2` `art3` `item` `target` `camera` `run`
 `menu` `map`（含义见方案 §4）。
+远程武器专用：`fire`（射击，箭） `reload`（装填） `aim`（瞄准，取景框+十字） `crouch`（蹲射） `ammo`（弹药切换）
+`ammo_up`/`ammo_down`（弹药向上/向下切：尖头子弹 + 单向箭头）。
+
+列表类：`item_left`/`item_right`（道具条向左/右翻：双层 chevron + 药瓶）、`tree`（武器派生树：树干 + 三节点）。
 
 ## 规范
 

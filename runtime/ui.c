@@ -356,6 +356,7 @@ static void set_window_icon(void) {}
 #endif
 
 void ui_init(void) {
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");  // touch_event forwards menu taps itself
 #ifdef __ANDROID__
     // SDL's poll sentinel makes SDL_WaitEventTimeout spin on Android: every pump pushes one, and pushing an event queues
     // a WAKE lifecycle event that releases the next wait at once, so the wait never blocks (this thread sat at 100% of a

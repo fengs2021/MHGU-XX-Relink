@@ -1,12 +1,12 @@
 # Android build (planned 2026-10-25, assessed and started 2026-10-31: runs in the emulator)
 
-Goal: the port on Android phones / tablets, played with a controller (Bluetooth or USB). No touch controls: the game
-doesn't suit them, so none are planned. Players bring their own dump as on PC; the APK holds no game files.
+Relink supports on-screen touch controls and Bluetooth or USB controllers. A local playable APK contains
+recompiled game code. Build it for personal use with your own dump. See [source provenance](../SOURCE-PROVENANCE.md).
 
 Status (2026-10-31, branch feat/android-build): the APK builds (x86_64 for the emulator, arm64-v8a for phones), and in
 the Android 15 emulator the game boots, translates its shaders, and quick-hunts into quest 101 with everything drawn
 as on PC (also with BC textures decoded on the CPU, as a phone needs); the intro movie plays. Not yet tried: a real
-phone, controls by hand, sound, multiplayer, pausing / resuming the app. Released from 0.13.0 on (make dist, below);
+phone, controls by hand, sound, multiplayer, pausing / resuming the app. Upstream released it from 0.13.0 on;
 the player's side is README.md "Android".
 
 Status (2026-11-02, branch feat/vulkan-1.1): first real device, an NVIDIA Shield TV Pro 2019 (Tegra X1+, Android 11, 3 GB
@@ -24,11 +24,12 @@ Needs the Android SDK (default /c/Android/Sdk, or ANDROID_HOME) with `ndk`, `cma
     make PLATFORM=android ABI=arm64-v8a -j16     # phones; the APK then holds both ABIs
     make PLATFORM=android ABI=x86_64 install     # adb install -r build-android/mhgurecomp.apk
 
-The release (`make dist VERSION=...` on Windows, or `make PLATFORM=android dist VERSION=...`) is
-`dist/Android-MHGURecomp.<version>.apk`: arm64-v8a only (x86_64 is for the emulator; it would double the download),
-signed with the release key in `%USERPROFILE%\.android\mhgurecomp-release.keystore` (+ `.pass`; README.md "Making a
-release"). The development APK is signed with the SDK's debug key instead, so the two can't update each other: switching
-between them on one device means uninstalling (and losing the app's folder).
+`make dist` exports the source snapshot only. After `make gen GAME=<your dump>`, use
+`make PLATFORM=android local-apk VERSION=0.13.0` for a private signed arm64-v8a build in
+`build-android/private/`. Use your own signing key (`RELEASE_KEY` and its `.pass` file). Keep both backed up
+outside the repository. `make PLATFORM=android release-key` creates a key once. Android requires the same key
+for updates. Switching between the signed and debug builds may require uninstalling, which deletes app data.
+Back up saves first.
 
 The first build of an ABI also builds SDL3 (shared, for SDL's Java activity), shaderc and FFmpeg for it (~3 min);
 objects go to obj-android/<abi>/. The APK is ~115 MB per ABI, nearly all of it the game code (libmhgugame.so).

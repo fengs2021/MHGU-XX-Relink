@@ -1,13 +1,9 @@
 # 手机触控方案（Android）
 
-本文是 MHGU-XX-Relink 安卓版「触屏操作」的设计规格：先把手机上怎么玩定下来，再据此实现
-`runtime/touch.c`、设置页与图标资源。桌面端不受影响（键盘/鼠标与手柄照旧）。
+当前触控实现基于 [gu-native v0.1.6 的 MIT 版](SOURCE-PROVENANCE.md)，入口是 `runtime/touch.cpp`。
+Android 默认使用 `[Touch] Buttons = Auto`，未连接手柄时显示按键。触屏设备可在设置中编辑布局，保存到 `touch_layout_relink.txt`。
 
-参考来源：
-
-- 两份操作资料：MHXX/MHGU 六风格与全武器操作对照、手机版触屏拆解（MHP2G iOS / MHR NETFLIX）。
-- `khorne-hub/gu-native` 的触屏实现只作**思路**参考（它的许可是 NOASSERTION）：本文与之后的代码
-  都自己写，不复制它的源码。
+> 第 1–14 节保留早期设计目标和验收计划。其中的配置示例、布局格式与功能清单仅供设计参考。实际实现见第 15–16 节，配置以 `runtime/config.c` 为准。
 
 ## 1. 原则
 
@@ -19,7 +15,7 @@
 4. **不改变游戏难度**：不做自动连段、自动回避；锁定只有「镜头跟随」，不代打。
 5. 手柄一接上，触屏自动隐藏（沿用 `host_input.c` 现有的「最近使用的输入」逻辑）。
 
-## 2. 集成点（本仓库现状）
+## 2. 早期集成计划
 
 | 位置 | 现状 | 触屏要做的 |
 | --- | --- | --- |
@@ -114,12 +110,15 @@
 | --- | --- | --- |
 | `atk` | X | 大剑蓄力斩、太刀踏步斩、双剑连斩、笛左回旋（音色1）、铳枪突刺、轻/重弩装填、弓拉弓蓄力 |
 | `atk2` | A | 大剑横扫、双剑乱舞、笛右回旋（音色2）、铳枪炮击、轻/重弩射击、弓刚射 |
-| `atk3` | X+A | 大剑挑飞上斩、双剑突进二连斩、铳枪龙击炮、笛后方攻击（音色3）、重弩蹲射 |
+| `atk3` | X+A | 大剑挑飞上斩、**太刀后退斩（斬り下がり / Fade Slash，俗称袈裟斩）**、双剑突进二连斩、铳枪龙击炮、笛后方攻击（音色3）、重弩蹲射 |
 | `guard` | R | 大剑/长枪/铳枪防御、大锤蓄力、双剑鬼人化、太刀气刃斩、笛演奏、斩击斧变形、弓与弩瞄准 |
 | `sheathe` | Y | 纳刀；勇气风格长按 = 纳刀继续 |
 | `special` | - | 踢击、柄攻击（笛音色2）、弓装瓶、轻弩近战殴打 |
 
 - **纳刀/拔刀**：`sheathe` 单击 = Y。勇气风格的「纳刀继续」= 长按 `sheathe`（≥300ms 开始，松手结束）。
+- **术语**（按官方名固定，别拿中文俗称反查按键）：
+  - X+A = **后退斩**（日文 `斬り下がり`、英文 **Fade Slash**，中文社区俗称「袈裟斩」）：斜向劈砍的同一下同时向后撤步，加方向键就是左/右袈裟斩；太刀、勇气状态同样有效。
+  - **气刃踏步斩**（`気刃踏み込み斬り`，中文俗称「逆袈裟斩」）不是 X+A 本身，而是后退斩之后按 R 的追击派生。派生表里单列，别混进 X+A。
 - **蓄力**：大剑长按 `atk`(X)、大锤长按 `guard`(R)、弓长按 `atk`(X)；触屏一律「按住对应键」，蓄力中滑动只改摇杆、不抬键。
 - **武士道 J 回/ J 防**：不需要额外键，`dodge`/`guard` 的按下时机就是判定；触屏只保证按下即发、抬即松。
 - **空战**：摇杆前 + `dodge` 就是前空翻；空中与踩怪后的二段动作由游戏判定，触屏只出 `atk` 的滑动。
@@ -165,7 +164,7 @@
 - **道具快切**：道具条上下滑，不触发使用。
 - **震动**：按下/派生成功给 light，受击/狩技给 medium（沿用 SDL 震动，可关）。
 
-## 10. 设置项与持久化
+## 10. 设置项与持久化（早期草案）
 
 `mhgurecomp.ini`：
 
@@ -244,56 +243,13 @@ hud itembar 0.500 0.920 1.0
 - **第二阶段**：锁定、跑锁定、瞄准态、蹲射、HUD 编辑、左右手镜像、震动、预设。
 - **第三阶段**：分离/角落布局、上下文键、手柄接管动画、图标主题。
 
-## 15. 与参考实现的关系
-`gu-native` 的触屏（`runtime/touch.cpp`）证明了这套骨架在 MHGU 上可行：固定摇杆 + 跑锁定、全屏拖动镜头、
-药丸/分离/角落三种攻击布局、按 Control Type 发狩技、道具条滑动、HUD 编辑。我们采用同样的交互结论，
-实现与代码自写；不引入它的资源或许可文本。
+## 15. 来源与适配
 
-## 16. 代码拆分
+`khorne-hub/gu-native` 的 `v0.1.6`（`d08add74f5c68caa75f328545293d3f9f6161497`）提供触控、布局编辑、镜头和震动等代码。完整 MIT 许可及版权声明见 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES)。`extras/touch-icons/` 是本地设计稿，运行时使用 ImGui 绘制按键。
 
-新增三个文件，桌面端不编译：
+## 16. 当前实现
 
-```text
-runtime/touch.h    公开 C API（host_input.c、overlay.cpp、settings_panel.cpp 用）
-runtime/touch.c    手指 → 按钮位/摇杆/镜头增量；布局读写；命中测试；派生状态机
-runtime/touch_draw.cpp   ImGui 绘制与布局编辑器（背景 draw list）
-```
-
-`touch.h` 的接口与 `host_input.c` 的合并点：
-
-```c
-bool touch_event(const SDL_Event *e);          // SDL_EVENT_FINGER_*：true 表示触屏层吃掉了
-void touch_input(uint64_t *buttons, int *lx, int *ly, float *cam_dx, float *cam_dy);  // 每帧，input_set 之前
-void touch_draw(float w, float h);             // overlay.cpp，游戏之后、菜单之前
-void touch_edit_begin(void);                   // 设置页「编辑布局」
-```
-
-数据结构（`touch.c` 内部）：
-
-```c
-typedef struct { const char *id; uint64_t mask; float x, y, r, scale; uint8_t show; } TouchButton;
-typedef struct { SDL_FingerID id; float x0, y0, x, y; uint64_t t0; int ctl; bool locked; uint8_t dir; } TouchFinger;
-typedef struct { TouchButton b[32]; int n; TouchFinger f[10]; int nf; } TouchState;
-```
-
-事件流：
-
-1. `host_input.c` 的事件循环里 `if (touch_event(&e)) continue;`，手指事件不再进 `SDL_HINT_TOUCH_MOUSE_EVENTS`。
-2. 每帧在 `input_set` 之前 `touch_input(...)`：命中测试 → 按钮位 OR 进 `buttons`；摇杆写 `lx/ly`；
-   右半屏拖动写 `cam_dx/cam_dy`（与鼠标走同一条 `mousecam.c` 路径）。
-3. `overlay.cpp` 在游戏绘制之后调用 `touch_draw`，透明背景层，按钮按下态只改颜色与半径。
-4. 设置页与布局编辑器读写 `[Touch]` 与 `touch_layout.ini`，预览即用同一套绘制。
-
-图标渲染（不引入图片解码器）：构建时把 SVG 展平成折线表，生成 `runtime/touch_icons.h`
-（每枚图标几十个点，`float` 数组），运行时用 `ImDrawList::AddPolyline/AddCircle` 画，任意 DPI 都清晰。
-生成脚本放 `tools/touch_icons.py`，源文件就是 `extras/touch-icons/svg/*.svg`。
-
-状态检测（能不做就不做）：
-
-- **菜单/输入框**：`menuptr.c` 与 `textinput.c` 已有判定，用它们隐藏 L0–L2。
-- **是否在狩猎**：先用「有任务画面」的现有 hook（`hle/` 里已有任务状态的地方），没有就 MVP 阶段常显，
-  只把攻击组在菜单里置灰。
-- **拔刀/纳刀**：不检测——X 在纳刀时就是拔刀斩，交给游戏。
-
-实现顺序：`touch.c` + `host_input.c` 合并 + ImGui 绘制（能点按出键）→ 摇杆与镜头 → 滑动派生 →
-布局/设置/存盘 → 道具条、狩技、锁定 → 编辑器与预设。每一步都先过 `tests/test_touch.c` 的合成事件。
+- `runtime/host_input.c` 把手指事件交给 `touch_event`，每帧合并手柄、键鼠与触控输入。窗口失去焦点或进入后台时清理按下状态。
+- `runtime/touch.h` 和 `runtime/touch.cpp` 提供输入、布局编辑和绘制。`runtime/overlay.cpp` 调用 `touch_draw`，`runtime/nvn/vulkan/` 回传 HUD 区域。桌面版和 Android 共用代码。
+- `runtime/settings_panel.cpp`、`config.c` 和 `config_store.c` 处理 `[Touch]`。`Buttons` 可选 `Auto`、`On`、`Off`，兼容 `Controls`。`Opacity` 范围为 20–100。`Combo1` 到 `Combo6` 可用 `A+X` 这样的组合。`[Controls] PhoneRumble` 和 `[Touch] Vibration` 分别控制游戏震动与按键反馈。
+- 布局与 `mhgurecomp.ini` 在同一目录。旧版 `touch_layout.txt` 的格式可能不同，新版不读取或覆盖它。

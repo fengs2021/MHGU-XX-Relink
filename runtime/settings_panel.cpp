@@ -1,4 +1,5 @@
 #include "settings_panel.h"
+#include "touch.h"
 #include "actions.h"
 #include "android_files.h"
 #include "binding_view.h"
@@ -38,8 +39,37 @@
 
 extern "C" const char *plat_utf8_path(const char *path, char *buf, size_t size);  // (runtime/platform.h)
 
+
+#if defined(__ANDROID__) || defined(MHGU_CLOUD_WINDOWS)
+extern "C" const char *g_save_dir;
+#ifdef __ANDROID__
+#include <jni.h>
+#else
+#include "cloud_panel.h"
+#endif
+static void open_cloud() {
+    const char *folder = std::getenv("MHGU_SAVE_DIR");
+    if (!folder || !*folder) folder = g_save_dir;
+    if (!folder || !*folder) return;
+    std::string save = std::string(folder) + "/save_0/system";
+#ifdef __ANDROID__
+    auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+    if (!env || env->PushLocalFrame(8) < 0) return;
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    auto type = activity ? env->GetObjectClass(activity) : nullptr;
+    auto open = type ? env->GetMethodID(type, "openCloud", "(Ljava/lang/String;)V") : nullptr;
+    auto path = open ? env->NewStringUTF(save.c_str()) : nullptr;
+    if (path) env->CallVoidMethod(activity, open, path);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->PopLocalFrame(nullptr);
+#else
+    char utf8[4096];
+    cloud_open(plat_utf8_path(save.c_str(), utf8, sizeof utf8));
+#endif
+}
+#endif
 namespace {
-enum class View { Main, Keyboard, CloseChanges, Exit, Restart, Reset, Move, Conflicts, KeyCapture, Keybinds, Actions, Changelog, OfflineFriends, PadPick, KeepScreens };
+enum class View { Main, Keyboard, CloseChanges, Exit, Restart, Reset, Move, Conflicts, KeyCapture, Keybinds, TouchButtons, ComboEdit, Actions, Changelog, OfflineFriends, PadPick, KeepScreens };
 enum class Command { None, Save };
 struct Row {
     std::string id, title, value;
@@ -460,6 +490,18 @@ bool equal(const Config &a, const Config &b) {
     SAME(confirm_exit);
     SAME(show_fps);
     SAME(menu_chord);
+    SAME(touch_controls);
+    SAME(touch_hud);
+    SAME(touch_camera);
+    SAME(touch_opacity);
+    SAME(touch_vibration);
+    SAME(phone_rumble);
+    SAME(lock_on);
+    if (memcmp(a.touch_show, b.touch_show, sizeof a.touch_show) ||
+        memcmp(a.touch_combo_pad, b.touch_combo_pad, sizeof a.touch_combo_pad))
+        return false;
+    for (int i = 0; i < TOUCH_COMBOS; i++)
+        if (strcmp(a.touch_combo[i], b.touch_combo[i])) return false;
     SAME(title_back_exit);
     SAME(show_battery);
     SAME(show_temperature);
@@ -529,6 +571,7 @@ void push(View view, const std::string &first) {
     ImGui::ClearActiveID();
 }
 void pop() {
+    if (s.view == View::CloseChanges) touch_edit_cancel();
     s.dropdown.open = false;
     if (s.origins.empty()) {
         s.view = View::Main;
@@ -2278,6 +2321,16 @@ void reset_section() {
         c.background_input = f.background_input;
         c.kbm_prompts = f.kbm_prompts;
         c.menu_chord = f.menu_chord;
+        c.touch_controls = f.touch_controls;
+        c.touch_hud = f.touch_hud;
+        c.touch_camera = f.touch_camera;
+        c.touch_opacity = f.touch_opacity;
+        c.touch_vibration = f.touch_vibration;
+        c.phone_rumble = f.phone_rumble;
+        c.lock_on = f.lock_on;
+        memcpy(c.touch_show, f.touch_show, sizeof c.touch_show);
+        memcpy(c.touch_combo, f.touch_combo, sizeof c.touch_combo);
+        memcpy(c.touch_combo_pad, f.touch_combo_pad, sizeof c.touch_combo_pad);
         c.title_back_exit = f.title_back_exit;
         c.combo_window = f.combo_window;
         c.mouse_sensitivity = f.mouse_sensitivity;
@@ -2720,6 +2773,9 @@ std::vector<Row> main_rows() {
     Config &c = s.draft;
     switch (s.page) {
     case 0:
+#if defined(__ANDROID__) || defined(MHGU_CLOUD_WINDOWS)
+        action(r, "cloud.open", "MHGU CLOUD", []() { open_cloud(); });
+#endif
         add_choice(
             r, "display.mode", "Window mode", c.display_mode,
             {tr("Windowed"), tr("Fullscreen"), tr("Borderless")}, [](int v) { c.display_mode = v; }, ini("Mode"));
@@ -2936,6 +2992,29 @@ std::vector<Row> main_rows() {
         r.back().help = tr("Rebind the game itself: every action of a hunt, of the town and of the menus on the controller button, key or mouse button you choose, also per weapon, with the controller or the keyboard drawn beside the list. The keys for moving, the item bar and chat are there too (Keys). Off by default.");
         add_bool(r, "menu.chord", "Plus + Minus opens this menu", &c.menu_chord, ini("MenuChord"));
         r.back().help = tr("Pressing Plus and Minus together (Start + Back on a controller) opens this menu. Turn it off to keep that combination for the game or a cheat, for example when you play with a keyboard and mouse. F1 still opens the menu.");
+        add_choice(r, "touch", "Touch controls", c.touch_controls, {tr("Auto"), tr("On"), tr("Off")},
+                   [](int v) { c.touch_controls = v; }, ini("Buttons"));
+        add_bool(r, "touch.hud", "Move the HUD for touch", &c.touch_hud, ini("MoveHUD"));
+        add_bool(r, "lock.on", "Lock-on", &c.lock_on, ini("LockOn"));
+        action(r, "touch.buttons", tr("Buttons on the screen"), []() { push(View::TouchButtons, "tb.0"); });
+        number(r, "touch.camera", tr("Touch camera speed"), &c.touch_camera, lo("CameraSpeed"), hi("CameraSpeed"), .05f, ini("CameraSpeed"));
+        number(r, "touch.opacity", tr("Touch controls opacity"), &c.touch_opacity, lo("Opacity"), hi("Opacity"), 5.0f, ini("Opacity"));
+        add_bool(r, "touch.vibration", "Vibrate on touch", &c.touch_vibration, ini("Vibration"));
+        add_bool(r, "phone.rumble", "Game rumble on the phone", &c.phone_rumble, ini("PhoneRumble"));
+        {  // (the layout editor is worked by fingers: offered where there is a touch screen)
+            bool touch_edit = true;
+#ifndef __ANDROID__
+            int ntouch = 0;
+            SDL_free(SDL_GetTouchDevices(&ntouch));
+            touch_edit = ntouch > 0;
+#endif
+            if (touch_edit) {
+                action(r, "touch.edit", tr("Customize touch controls"), []() {
+                    touch_edit_begin();  // (the editor starts once the menu is closed: one back, or the unsaved-changes dialog)
+                    request_back.store(true);
+                });
+            }
+        }
         add_bool(r, "title.back", "Back on the Main Menu asks to quit", &c.title_back_exit, ini("TitleBackExit"));
         r.back().help = tr("Pressing Back on the title screen's Main Menu asks whether to quit the game. Turn it off if a mod swaps the menus' Confirm and Back, so that confirming there no longer asks. Closing the window still asks.");
         break;
@@ -3353,10 +3432,66 @@ bool bind_take(int key) {
         s.error = tr("That key can't be used for chat.");
     return false;
 }
+// Which of the game's buttons are on the screen, and the player's own
+const char *const TB_TITLES[TB_COUNT] = {"Attacks", "Dodge (B)", "Guard (R)", "Sheathe (Y)", "Game menu (+)", "Minus (-)", "D-pad",
+                                         "L", "ZL", "ZR", "Left stick click (L3)", "Right stick click (R3)", "Movement stick",
+                                         "Layout for bows and bowguns", "Fire / shoot", "Reload / melee", "Aim",
+                                         "Crouching fire / coating", "Ammo arrows", "Item arrows", "ZL in menus", "ZR in menus"};
+const char *const TB_KEYS[TB_COUNT] = {ini("ShowAttacks"), ini("ShowDodge"), ini("ShowGuard"), ini("ShowSheathe"), ini("ShowPlus"), ini("ShowMinus"), ini("ShowDpad"),
+                                       ini("ShowL"), ini("ShowZL"), ini("ShowZR"), ini("ShowL3"), ini("ShowR3"), ini("ShowStick"), ini("ShowRanged"), ini("ShowFire"),
+                                       ini("ShowSecond"), ini("ShowAim"), ini("ShowRangedSpecial"), ini("ShowAmmo"), ini("ShowItemArrows"), ini("ShowMenuZL"),
+                                       ini("ShowMenuZR")};
+int s_combo;  // the combined button being edited
+void touch_button_rows(std::vector<Row> &r) {
+    Config &c = s.draft;
+    header(r, "tb.head", tr("Buttons on the screen"));
+    for (int i = 0; i < TB_COUNT; i++) {
+        add_bool(r, ("tb." + std::to_string(i)).c_str(), TB_TITLES[i], &c.touch_show[i], TB_KEYS[i]);
+    }
+    header(r, "tc.head", tr("Combined buttons"));
+    for (int k = 0; k < TOUCH_COMBOS; k++) {
+        action(r, "tc." + std::to_string(k), fmt("Button %d", k + 1), [k]() {
+            s_combo = k;
+            push(View::ComboEdit, "ce.0");
+        });
+        r.back().value = c.touch_combo[k][0] ? c.touch_combo[k] : tr("Empty");
+    }
+    action(r, "tb.back", tr("Back"), []() { pop(); });
+}
+void combo_rows(std::vector<Row> &r) {
+    static const char *const NAMES[16] = {"A", "B", "X", "Y", "L3", "R3", "L", "R", "ZL", "ZR", "Plus", "Minus", "Left", "Up", "Right", "Down"};
+    static const int ORDER[16] = {0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 13, 15, 12, 14, 4, 5};  // (the face buttons first)
+    Config &c = s.draft;
+    int k = s_combo;
+    uint32_t mask = config_combo_mask(c.touch_combo[k]);
+    for (int n = 0; n < 16; n++) {
+        int b = ORDER[n];
+        Row row;
+        row.id = "ce." + std::to_string(n);
+        row.title = tr(NAMES[b]);
+        row.value = tr((mask >> b & 1) ? "On" : "Off");
+        row.activate = [k, b, mask]() { config_combo_text(mask ^ 1u << b, s.draft.touch_combo[k], sizeof s.draft.touch_combo[k]); };
+        row.adjust = [k, b, mask](int d) {
+            config_combo_text(d > 0 ? mask | 1u << b : mask & ~(1u << b), s.draft.touch_combo[k], sizeof s.draft.touch_combo[k]);
+        };
+        r.push_back(std::move(row));
+    }
+    add_choice(r, "ce.pad", "Controller button", c.touch_combo_pad[k],
+               {tr("None"), "L3", "R3", tr("Minus"), tr("Guide"), tr("Misc"), tr("Paddle 1"), tr("Paddle 2"), tr("Paddle 3"), tr("Paddle 4"), tr("Touchpad")},
+               [k](int v) { s.draft.touch_combo_pad[k] = v; });
+    action(r, "ce.clear", tr("Clear"), [k]() {
+        s.draft.touch_combo[k][0] = 0;
+        s.draft.touch_combo_pad[k] = 0;
+    });
+    action(r, "ce.back", tr("Back"), []() { pop(); });
+}
+
 std::vector<Row> rows_for_view(bool *open) {
     if (s.view == View::Main)
         return main_rows();
     std::vector<Row> r;
+    if (s.view == View::TouchButtons) { touch_button_rows(r); return r; }
+    if (s.view == View::ComboEdit) { combo_rows(r); return r; }
     if (s.view == View::Keyboard && s.keyboard.paste_only) {
         action(r, "key.paste", tr("Paste"), []() { paste_clipboard(); });
         action(r, "key.clear", tr("Clear"), []() {
@@ -3902,6 +4037,14 @@ bool settings_panel_wheel(int notches) {
 void settings_panel_before_frame(bool open) {
     if (!open && !request_exit.load())
         return;
+#ifdef MHGU_CLOUD_WINDOWS
+    // ImGui navigates the Cloud panel. Only reserve Cancel for its own back stack.
+    if (cloud_visible()) {
+        ImGui::SetKeyOwner(ImGuiKey_GamepadFaceRight, 0x6d686775, ImGuiInputFlags_LockThisFrame);
+        ImGui::SetKeyOwner(ImGuiKey_Escape, 0x6d686775, ImGuiInputFlags_LockThisFrame);
+        return;
+    }
+#endif
     const ImGuiKey keys[] = {ImGuiKey_GamepadFaceRight,
                              ImGuiKey_GamepadFaceLeft,
                              ImGuiKey_GamepadFaceUp,
@@ -3935,6 +4078,9 @@ void settings_panel(bool *open) {
     screens_tick(*open);
 #endif
     if (!*open) {
+#ifdef MHGU_CLOUD_WINDOWS
+        cloud_hide();
+#endif
         s.editing = false;
         is_dirty = false;
         is_confirming = false;
@@ -3969,6 +4115,13 @@ void settings_panel(bool *open) {
         cheats_rescan();  // (files added, edited or removed since the last time count from now)
         load_cheats();
     }
+#ifdef MHGU_CLOUD_WINDOWS
+    if (cloud_visible()) {
+        cloud_draw(request_back.exchange(false) || pressed(ImGuiKey_GamepadFaceRight) || pressed(ImGuiKey_Escape));
+        s.focus_request = true;
+        return;
+    }
+#endif
     if (request_exit.exchange(false) && s.view != View::Exit)
         push(View::Exit, "dialog.cancel");
     Config before = s.draft;
@@ -4189,6 +4342,8 @@ void settings_panel(bool *open) {
                                      : s.view == View::Conflicts  ? "Mod conflicts"
                                      : s.view == View::OfflineFriends ? "Offline friends"
                                      : s.view == View::PadPick ? "Press a button on the controller this window should use (Esc: cancel)"
+                                     : s.view == View::TouchButtons ? "Buttons on the screen"
+                                     : s.view == View::ComboEdit  ? "Combined button"
                                      : s.view == View::Keybinds   ? "Keybinds"
                                      : s.view == View::KeyCapture && s.capture_bind == CAPTURE_PAUSE
                                          ? "Press the key for Pause/Suspend (Esc: cancel)"
