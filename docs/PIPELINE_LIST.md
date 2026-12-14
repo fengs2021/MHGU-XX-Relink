@@ -1,7 +1,7 @@
 # Recording the pipeline list
 
 `extras/pipelines.list` lists the shader pipelines (a shader program plus its blend / depth / vertex layout / target
-formats) the game uses in the common areas. `make` copies it next to the executable and `make dist` ships it. On a
+formats) the game uses in the common areas. `make` copies it next to the executable. On a
 first run the game builds them in the background, so entering those areas for the first time doesn't show surfaces
 black for a moment. Background: [STATUS.md](STATUS.md), "Shipped pipeline list".
 

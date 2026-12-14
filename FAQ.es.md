@@ -38,12 +38,7 @@ También puedes hacer que un jugador sea el anfitrión abriendo un puerto. Mira 
 
 ## Estoy jugando la versión de Android, ¡pero no hay botones! ¿Cómo juego?
 
-La versión de Android no tiene controles táctiles. Usa un mando, una aplicación de mando virtual superpuesto, o prueba
-[gu-native](https://github.com/khorne-hub/gu-native) en su lugar.
-
-La versión de Android está pensada para dispositivos portátiles como la AYN Thor, dispositivos Android TV como la
-NVIDIA SHIELD, o teléfonos con un mando acoplado. Si tienes una portátil de doble pantalla, también puedes activar la
-segunda pantalla al estilo de MHXX. No tengo el tiempo ni la energía para dar soporte a controles táctiles.
+En Relink, `[Touch] Buttons = Auto` muestra los controles táctiles cuando no hay un mando conectado. Para mantenerlos visibles, activa los controles táctiles en los ajustes o escribe `Buttons = On` en la sección `[Touch]` de `mhgurecomp.ini`. El editor guarda la disposición en `touch_layout_relink.txt`.
 
 ## ¿Puedo jugar con amigos que usan un emulador?
 

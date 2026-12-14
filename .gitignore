@@ -7,6 +7,9 @@
 /obj-*/
 /run/
 /game/
+/mhgu-game/
+/exefs/
+/romfs/
 /save/
 /mods/
 /engine_modules/
@@ -21,6 +24,13 @@ __pycache__/
 *.dll
 *.arc
 *.keys
+*.nsp
+*.xci
+*.apk
+*.keystore
+*.jks
+*.pass
+/bonus/
 *.rar
 *.zip
 *.7z

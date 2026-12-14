@@ -28,6 +28,8 @@
 
 # MHGU Recomp
 
+> This fork uses touch controls adapted from gu-native v0.1.6 (MIT). The download links below refer to upstream MHGURecomp. See [source and distribution notes](docs/SOURCE-PROVENANCE.md) for Relink.
+>
 > **Source:** This repository is a copy of [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp).
 > All credit for the original work goes to its author, **Rokk**.
 
@@ -141,7 +143,7 @@ To import your existing saves from the Switch, put the `system` and `system_back
 - A phone, tablet or Android TV device with a 64-bit ARM processor, Android 10 or newer, and a GPU driver with Vulkan
   1.1 (FSR needs Vulkan 1.2). Expect a recent mid-range or high-end device (Snapdragon 865 or better) with 6 GB of RAM or
   more; an NVIDIA Shield TV Pro 2019 (3 GB) runs it too, at 41-45 fps in a hunt.
-- A controller (Bluetooth or USB). There are no touch controls.
+- A touchscreen or a controller (Bluetooth or USB).
 - About 13 GB of free storage for the game files (26 GB while the app copies them in from another folder).
 
 1. Download `Android-MHGURecomp.<version>.apk` from the
@@ -580,53 +582,9 @@ distribution package would; that build then only runs with that FFmpeg version.
 
 ### Making a release
 
-<details>
-<summary>For maintainers: building and publishing a release</summary>
+`make dist` writes `dist/MHGU-XX-Relink-source.zip` from the tracked working files and prints its SHA-256. Review uncommitted edits before sharing. The ZIP includes licenses and build dependencies, without Git history, game files, saves or recompiled game code.
 
-`make dist VERSION=<the release's tag>` builds everything with that version and packs it for GitHub:
-
-```bash
-git fetch --tags                          # (so builds between releases know the last one)
-make dist VERSION=0.10.4 BONUS=<path to the bonus savegame's system file>
-```
-
-On Windows that writes `dist\Windows-MHGURecomp.0.10.4.zip`; on Linux (or in WSL, with `B=build-linux
-O=obj-linux`) `dist/Linux-MHGURecomp.0.10.4.tar.gz`, which keeps the programs executable. Each holds one folder
-with `mhgurecomp(.exe)`, `mhgugame.dll` / `.so`, `mhgurecomp-updater(.exe)`, the bundled DLLs, `licenses\`,
-`bonus\system` (from `BONUS`, else left empty), and empty `data\`, `mods\` and `cheats\` folders; never anything of
-the game's, or the build folder's settings, caches or mods. `make dist` prints each archive's SHA-256. It stops if
-`tools/gen.py` or the other translator sources changed since the last `make gen`: run that first.
-
-On Windows, when the Android SDK is installed (see [docs/research/android.md](docs/research/android.md)), `make dist`
-then also writes `dist\Android-MHGURecomp.0.10.4.apk`: arm64 only, with `pipelines.list`, `licenses` and the bonus
-save inside, signed with the release key. `ANDROID_DIST=` leaves it out. Android only installs an update signed with
-the same key as the installed app, so every release needs that key: `%USERPROFILE%\.android\mhgurecomp-release.keystore`
-and its password in `mhgurecomp-release.keystore.pass` beside it. Keep both backed up and copy them to every PC that
-makes releases. `make dist` stops when the key isn't there; it never makes a new one by itself. A new key means
-players have to uninstall first, and uninstalling deletes their game files and saves. (`make PLATFORM=android
-release-key` made it once.)
-
-Upload the archives (and the APK) to a GitHub release whose tag is exactly that version (`0.10.4`, no `v`), as a normal release,
-not a pre-release. The updater only looks at GitHub's "latest" release, compares its tag with its own version as
-numbers (0.10.10 is newer than 0.10.9), and picks the asset starting with `Windows-` (`.zip`) or `Linux-`
-(`.tar.gz`, else `.zip`; `ArchLinux-`, the name up to 0.11.4, as well). GitHub records each upload's SHA-256, which the updater checks. To hold a broken release
-back, make it a draft or pre-release: the updater then sees the previous one as the latest.
-
-The version comes from `git describe --tags`. A build that isn't exactly a tag (`0.10.3-4-gabc1234`) never updates
-itself, so a development build is never replaced by a release (`--update-force` overrides that). Options for testing
-the updater: `--update-no-launch` (don't start the game afterwards) and `MHGU_UPDATE_API=<url>` (another "latest
-release" address).
-
-`make` fills `licenses\` with everything a copy has to carry: this project's `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt`
-(code compiled in), FFmpeg's license, and on Windows the licenses of the MSYS2 packages behind the bundled DLLs and
-the libraries linked in. `licenses\README.txt` lists those with their versions and where their exact source is, and
-holds a written offer for the source of the LGPL DLL among them (libusb, which SDL3 uses): whoever publishes the
-release makes that offer, so keep those sources at hand for three years (the MSYS2 address it gives is one copy).
-
-The exe creates the `mods` and `cheats` folders and the ini on first start. Players then add their own `data\` as
-described above.
-
-</details>
+For personal use after `make gen`, `make local-dist VERSION=0.10.4` creates a desktop archive in `build/private/`. `make PLATFORM=android local-apk VERSION=0.10.4` creates a signed arm64 APK in `build-android/private/`. These builds include game code. Keep them private. See [Android signing](docs/research/android.md) and [source provenance](docs/SOURCE-PROVENANCE.md).
 
 ### Linux
 

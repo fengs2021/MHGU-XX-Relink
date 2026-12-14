@@ -31,9 +31,7 @@
 
 ## 我在玩 Android 版，但是屏幕上没有按键！怎么玩？
 
-Android 版没有触屏操作。请使用手柄、虚拟手柄覆盖层应用，或者改用 [gu-native](https://github.com/khorne-hub/gu-native)。
-
-Android 版面向的是 AYN Thor 之类的掌机、NVIDIA SHIELD 之类的 Android TV 设备，或者装有手柄配件的手机。如果你的掌机有双屏，还可以开启 MHXX 风格的第二屏幕。我没有时间和精力去支持触屏操作。
+Relink 的 `[Touch] Buttons = Auto` 在未连接手柄时显示屏幕按键。要一直显示，可在设置的操作页将「触屏操作」设为开启，或在 `mhgurecomp.ini` 的 `[Touch]` 下写入 `Buttons = On`。布局编辑器把设置保存到 `touch_layout_relink.txt`。
 
 ## 我能和使用模拟器的好友一起玩吗？
 

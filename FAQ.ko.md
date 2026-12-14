@@ -31,9 +31,7 @@ F1을 눌러 설정 메뉴를 여세요(컨트롤러에서는 `Start`+`Select`/`
 
 ## Android 버전을 하고 있는데 버튼이 없어요! 어떻게 플레이하나요?
 
-Android 버전에는 터치스크린 조작이 없습니다. 컨트롤러나 가상 컨트롤러 오버레이 앱을 사용하거나, 대신 [gu-native](https://github.com/khorne-hub/gu-native)를 사용해 보세요.
-
-Android 버전은 AYN Thor 같은 휴대용 기기, NVIDIA SHIELD 같은 Android TV 기기, 또는 컨트롤러를 장착한 휴대폰을 대상으로 합니다. 듀얼 스크린 휴대용 기기라면 MHXX 스타일의 두 번째 화면도 켤 수 있습니다. 터치 조작까지 지원할 시간과 여력은 없습니다.
+Relink에서 `[Touch] Buttons = Auto`는 컨트롤러가 연결되어 있지 않을 때 화면 버튼을 표시합니다. 항상 표시하려면 설정에서 터치 조작을 켜거나 `mhgurecomp.ini`의 `[Touch]`에 `Buttons = On`을 지정하세요. 편집한 배치는 `touch_layout_relink.txt`에 저장됩니다.
 
 ## 에뮬레이터로 플레이하는 친구와 같이 할 수 있나요?
 

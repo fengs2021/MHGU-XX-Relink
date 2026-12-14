@@ -28,6 +28,8 @@
 
 # MHGU Recomp
 
+> Relink의 터치 조작은 gu-native v0.1.6(MIT)을 기반으로 합니다. MHGURecomp 다운로드 링크는 원본 프로젝트로 연결됩니다. [Relink 소스 출처 및 배포 범위](docs/SOURCE-PROVENANCE.md)를 참고하세요.
+>
 > **출처:** 이 저장소는 [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp)의 사본입니다.
 > 원본 작업에 대한 모든 공적은 원저자 **Rokk**에게 있습니다.
 
@@ -140,7 +142,7 @@ Switch의 기존 세이브를 가져오려면 `system`과 `system_backup` 파일
 - 64비트 ARM 프로세서, Android 10 이상, Vulkan 1.1을 지원하는 GPU 드라이버(FSR은 Vulkan 1.2 필요)를 갖춘 휴대폰,
   태블릿 또는 Android TV 기기. 최근 출시된 중급 이상 기기(Snapdragon 865 이상)와 6GB 이상의 RAM을 기준으로 생각하세요.
   NVIDIA Shield TV Pro 2019(3GB)에서도 실행되며, 수렵 중 41~45fps가 나옵니다.
-- 컨트롤러(블루투스 또는 USB). 터치 조작은 없습니다.
+- 터치스크린 또는 컨트롤러(블루투스 또는 USB).
 - 게임 파일을 위한 약 13GB의 여유 공간(앱이 다른 폴더에서 파일을 복사해 오는 동안에는 26GB).
 
 1. [Releases 페이지](https://github.com/morerokk/MHGURecomp/releases)에서 `Android-MHGURecomp.<버전>.apk`를
@@ -554,53 +556,9 @@ Linux 빌드는 FFmpeg 버전에 상관없이(설치되어 있지 않아도) 어
 
 ### 릴리스 만들기
 
-<details>
-<summary>관리자용: 릴리스 빌드 및 게시</summary>
+`make dist`는 Git이 추적하는 파일의 현재 내용으로 `dist/MHGU-XX-Relink-source.zip`을 만들고 SHA-256을 출력합니다. 공유하기 전에 커밋하지 않은 변경 사항을 확인하세요. 라이선스 및 빌드 의존성을 포함하고 Git 기록, 게임 파일, 저장 데이터, 재컴파일된 게임 코드는 제외합니다.
 
-`make dist VERSION=<릴리스 태그>`는 해당 버전으로 모든 것을 빌드하고 GitHub용으로 패키징합니다:
-
-```bash
-git fetch --tags                          # (릴리스 사이의 빌드가 마지막 릴리스를 알 수 있도록)
-make dist VERSION=0.10.4 BONUS=<보너스 세이브의 system 파일 경로>
-```
-
-Windows에서는 `dist\Windows-MHGURecomp.0.10.4.zip`이, Linux(또는 WSL에서 `B=build-linux O=obj-linux`로)에서는
-프로그램의 실행 권한이 유지되는 `dist/Linux-MHGURecomp.0.10.4.tar.gz`가 만들어집니다. 각 파일에는 폴더 하나가 들어 있으며,
-그 안에 `mhgurecomp(.exe)`, `mhgugame.dll` / `.so`, `mhgurecomp-updater(.exe)`, 함께 배포하는 DLL, `licenses\`,
-`bonus\system`(`BONUS`에서 가져오며, 없으면 비워 둠), 빈 `data\`, `mods\`, `cheats\` 폴더가 있습니다. 게임의 파일이나
-빌드 폴더의 설정, 캐시, 모드는 절대 들어가지 않습니다. `make dist`는 각 아카이브의 SHA-256을 출력합니다. 마지막 `make gen` 이후
-`tools/gen.py`나 다른 변환기 소스가 바뀌었다면 중단되니, 먼저 `make gen`을 실행하세요.
-
-Windows에서 Android SDK가 설치되어 있으면([docs/research/android.md](docs/research/android.md) 참고) `make dist`는
-이어서 `dist\Android-MHGURecomp.0.10.4.apk`도 만듭니다. arm64 전용이며, `pipelines.list`, `licenses`, 보너스
-세이브가 들어 있고 릴리스 키로 서명됩니다. `ANDROID_DIST=`를 지정하면 APK를 만들지 않습니다. Android는 설치된 앱과 같은 키로 서명된
-업데이트만 설치하므로, 모든 릴리스에 그 키가 필요합니다: `%USERPROFILE%\.android\mhgurecomp-release.keystore`와
-그 옆의 `mhgurecomp-release.keystore.pass`에 든 비밀번호. 둘 다 백업해 두고 릴리스를 만드는 모든 PC에
-복사하세요. 키가 없으면 `make dist`가 중단되며, 스스로 새 키를 만들지는 않습니다. 새 키를 쓰면
-플레이어가 먼저 앱을 제거해야 하고, 제거하면 게임 파일과 세이브가 삭제됩니다. (`make PLATFORM=android
-release-key`로 한 번 만들었습니다.)
-
-아카이브(와 APK)를 태그가 정확히 그 버전(`0.10.4`, `v` 없이)인 GitHub 릴리스에 프리릴리스가 아닌
-일반 릴리스로 업로드하세요. 업데이터는 GitHub의 "latest" 릴리스만 확인하고, 그 태그를 자신의 버전과
-숫자로 비교하며(0.10.10이 0.10.9보다 최신), `Windows-`(`.zip`) 또는 `Linux-`
-(`.tar.gz`, 없으면 `.zip`. 0.11.4까지 쓰던 이름인 `ArchLinux-`도 포함)로 시작하는 에셋을 고릅니다. GitHub는 업로드마다 SHA-256을 기록하며, 업데이터가 이를 검증합니다. 문제가 있는 릴리스를
-보류하려면 초안이나 프리릴리스로 바꾸세요. 그러면 업데이터는 이전 릴리스를 최신으로 봅니다.
-
-버전은 `git describe --tags`에서 가져옵니다. 정확히 태그와 일치하지 않는 빌드(`0.10.3-4-gabc1234`)는 스스로
-업데이트하지 않으므로, 개발 빌드가 릴리스로 교체되는 일은 없습니다(`--update-force`로 무시할 수 있습니다). 업데이터 테스트용
-옵션: `--update-no-launch`(업데이트 후 게임을 실행하지 않음), `MHGU_UPDATE_API=<url>`(다른 "latest
-release" 주소).
-
-`make`는 배포본에 반드시 포함해야 하는 모든 것으로 `licenses\`를 채웁니다: 이 프로젝트의 `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt`
-(함께 컴파일된 코드), FFmpeg 라이선스, 그리고 Windows에서는 함께 배포하는 DLL과 링크된 라이브러리의 바탕이 되는
-MSYS2 패키지들의 라이선스. `licenses\README.txt`에는 이것들의 버전과 정확한 소스가 있는 위치가 적혀 있으며,
-그중 LGPL DLL(SDL3가 사용하는 libiconv)의 소스에 대한 서면 제공 약속도 들어 있습니다. 이 약속은 릴리스를
-게시하는 사람이 하는 것이므로, 해당 소스를 3년간 보관하세요(거기 적힌 MSYS2 주소가 사본 하나입니다).
-
-exe는 첫 실행 때 `mods`와 `cheats` 폴더, ini를 만듭니다. 그다음 플레이어가 위에서 설명한 대로 자신의 `data\`를
-추가합니다.
-
-</details>
+개인용 빌드는 `make gen` 이후 `make local-dist VERSION=0.10.4`로 `build/private/`에 데스크톱 압축 파일을 만들거나, `make PLATFORM=android local-apk VERSION=0.10.4`로 `build-android/private/`에 서명된 arm64 APK를 만들 수 있습니다. 이 빌드는 게임 코드를 포함하므로 배포하지 마세요. [Android 서명](docs/research/android.md) 및 [소스 출처](docs/SOURCE-PROVENANCE.md)를 참고하세요.
 
 ### Linux
 

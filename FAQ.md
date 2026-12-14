@@ -29,9 +29,7 @@ Alternatively, you can have 1 player host by forwarding a port. Check the Networ
 
 ## I'm playing the Android version, but there are no buttons! How do I play the game?
 
-There are no touchscreen controls for the Android version. Use a controller, a virtual controller overlay app, or try [gu-native](https://github.com/khorne-hub/gu-native) instead.
-
-The Android version is aimed at handheld devices like the AYN Thor, Android TV devices like the NVIDIA SHIELD, or phones with controller attachments. If you have a dual-screen handheld, you can enable the MHXX-style second screen, too. I do not have the time or energy to support touch controls.
+In Relink, `[Touch] Buttons = Auto` shows the on-screen controls when no controller is connected. To keep them visible, set **Touch controls** to **On** in the Controls tab or use `Buttons = On` in `mhgurecomp.ini`. The layout editor saves to `touch_layout_relink.txt`.
 
 ## Can I play with friends who are on an emulator?
 

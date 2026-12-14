@@ -198,14 +198,17 @@ endif
 GAMELIB_SRCS := tools/gen.py tools/lifter.py tools/neon.py tools/nso.py tools/gamelib_entry.c \
                 runtime/hle/hle_symbols.txt runtime/cpu.h runtime/vfp.h runtime/neon_rt.h runtime/gamelib.h
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | sha256sum | cut -c1-16)
-# GEN_ID: what decides the code in generated/. make gen records it there and make dist refuses a release without a match:
+# GEN_ID: what decides the code in generated/. make gen records it there and private packages fail without a match:
 # neither make nor the game notices stale game code, GAMELIB_ID hashes the sources above and not what they generated.
 # (Line endings ignored: Windows and WSL builds share one generated/.)
 GEN_SRCS := tools/gen.py tools/lifter.py tools/neon.py tools/nso.py runtime/hle/hle_symbols.txt
 GEN_ID    = $(shell cat $(GEN_SRCS) | tr -d '\r' | sha256sum | cut -c1-16)
-ifneq ($(filter dist,$(MAKECMDGOALS)),)
+ifneq ($(filter local-dist local-apk,$(MAKECMDGOALS)),)
+ifeq ($(strip $(GEN_SRC)),)
+$(error local package: no generated game sources, run make gen GAME=<the game files> first)
+endif
 ifneq ($(shell cat $(GEN)/gen.id 2>/dev/null),$(GEN_ID))
-$(error dist: $(GEN)/ was not made from the current $(GEN_SRCS): run make gen GAME=<the game files> first)
+$(error local package: $(GEN)/ was not made from the current $(GEN_SRCS): run make gen GAME=<the game files> first)
 endif
 endif
 # SHADER_ID: the shader translator, whose output cache/programs.bin keeps (runtime/nvn/vulkan/exec.c): the cache stays
@@ -213,11 +216,10 @@ endif
 SHADER_SRCS := runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 SHADER_ID := $(shell cat $(SHADER_SRCS) | tr -d '\r' | sha256sum | cut -c1-16)
 # VERSION: this build's release (git describe: 0.10.3 on a release's tag, 0.10.3-4-gabc1234 after it), in the log and
-# the updater's (updater/updater.c: only a build of exactly a release updates itself). make dist VERSION=0.10.4 for a
-# release built before its tag is made.
+# the updater's (updater/updater.c: only a build of exactly a release updates itself).
 VERSION ?= $(shell git describe --tags 2>/dev/null || echo unknown)
 
-RT_OBJ   = $(patsubst runtime/%.c,$(O)/rt/%.o,$(RT_SRC)) $(RYUSRV_OBJ) $(RT_CXX) $(O)/rt/overlay.o $(O)/rt/settings_panel.o $(O)/rt/binding_view.o $(IMGUI_OBJ) \
+RT_OBJ   = $(patsubst runtime/%.c,$(O)/rt/%.o,$(RT_SRC)) $(RYUSRV_OBJ) $(RT_CXX) $(O)/rt/overlay.o $(O)/rt/settings_panel.o $(O)/rt/binding_view.o $(O)/rt/touch.o $(IMGUI_OBJ) \
            $(O)/updater/sha256.o $(ICON_RES) $(ENET_OBJ)
 # The Ryujinx LDN server this game can run itself (runtime/net/ryusrv/: C++)
 RYUSRV_OBJ := $(patsubst runtime/net/ryusrv/%.cpp,$(O)/rt/net/ryusrv/%.o,$(wildcard runtime/net/ryusrv/*.cpp))
@@ -388,7 +390,25 @@ $(O)/version.id: FORCE
 $(O)/rt/ui.o: extras/icon/mhgurecomp-128.png
 $(O)/rt/main.o: $(O)/version.id
 $(O)/rt/main.o: RTFLAGS += -DMHGU_VERSION='"$(VERSION)"'
-$(O)/rt/settings_panel.o: $(O)/version.id
+ifeq ($(PLATFORM),windows)
+RT_OBJ += $(O)/rt/cloud_panel.o
+LDFLAGS += -ladvapi32
+$(O)/rt/settings_panel.o $(O)/rt/overlay.o: IMGUIFLAGS += -DMHGU_CLOUD_WINDOWS
+$(O)/rt/settings_panel.o $(O)/rt/overlay.o: runtime/cloud_panel.h
+$(O)/rt/cloud_panel.o: runtime/cloud_panel.cpp runtime/cloud_panel.h runtime/cloud.h
+	@mkdir -p $(dir $@)
+	$(CXX) -std=c++17 $(IMGUIFLAGS) -Wall -Iruntime -c $< -o $@
+
+$(B)/mhgu_cloud.dll: cloud/pc/Cargo.toml cloud/pc/Cargo.lock $(wildcard cloud/pc/src/*.rs) cloud/LICENSE cloud/licenses/PC-dependencies.txt
+	@mkdir -p $(B)/licenses
+	cargo build --manifest-path cloud/pc/Cargo.toml --target-dir $(O)/cloud --locked --release
+	cp cloud/LICENSE $(B)/licenses/MHGUCloud.txt
+	cp cloud/licenses/PC-dependencies.txt $(B)/licenses/MHGUCloud-ThirdParty.txt
+	cp $(O)/cloud/release/mhgu_cloud.dll $@
+$(EXE): | $(B)/mhgu_cloud.dll
+endif
+
+$(O)/rt/settings_panel.o $(O)/settings-test/panel.o: $(O)/version.id runtime/touch.h runtime/config.h runtime/settings_locale.h
 $(O)/imgui/imgui/backends/imgui_impl_vulkan.o: IMGUI_VK_INC :=
 $(O)/rt/settings_panel.o: IMGUIFLAGS += -DMHGU_VERSION='"$(VERSION)"'
 
@@ -399,7 +419,7 @@ $(O)/rt/%.o: runtime/%.c $(RT_HDRS)
 $(O)/rt/forge_imgui.o: runtime/forge_imgui_thunks.inc $(IMGUI)/cimgui.h
 $(O)/rt/forge_imgui.o: RTFLAGS += -DCIMGUI_NO_EXPORT -Wno-unused-variable
 
-$(O)/rt/overlay.o: runtime/overlay.cpp runtime/overlay.h runtime/forge.h
+$(O)/rt/overlay.o: runtime/overlay.cpp runtime/overlay.h runtime/forge.h runtime/touch.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(IMGUIFLAGS) $(IMGUI_VK_INC) $(if $(filter 1,$(NULL_GPU)),-DMHGU_NULL_BACKEND) -Wall -Iruntime -c $< -o $@
 
@@ -408,6 +428,10 @@ $(O)/rt/settings_panel.o: runtime/settings_panel.cpp runtime/settings_panel.h ru
 	$(CXX) $(IMGUIFLAGS) $(IMGUI_VK_INC) -Wall -Iruntime -c $< -o $@
 
 $(O)/rt/binding_view.o: runtime/binding_view.cpp runtime/binding_view.h runtime/config.h runtime/keymap.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(IMGUIFLAGS) $(IMGUI_VK_INC) -Wall -Iruntime -c $< -o $@
+
+$(O)/rt/touch.o: runtime/touch.cpp runtime/net/net.h runtime/touch.h runtime/config.h runtime/haptics.h runtime/hle/input.h runtime/hle/mousecam.h runtime/hle/itembar.h runtime/overlay.h runtime/settings_locale.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(IMGUIFLAGS) $(IMGUI_VK_INC) -Wall -Iruntime -c $< -o $@
 
@@ -608,12 +632,12 @@ licenses: $(LICENSE_TXT)
 $(B)/licenses/%.txt: %
 	@mkdir -p $(dir $@)
 	cp $< $@
-$(B)/licenses/FFmpeg.txt: $(FFMPEG_DIR)/.built
+$(B)/licenses/FFmpeg.txt: $(FFMPEG_DIR)/.built Makefile
 	@mkdir -p $(dir $@)
 	@{ echo "This program contains FFmpeg $(FFMPEG_VER) (libavformat, libavcodec, libavutil), linked statically, under the"; \
 	   echo "GNU Lesser General Public License 2.1 or later (below). Its source code is the release at"; \
 	   echo "https://ffmpeg.org/releases/ffmpeg-$(FFMPEG_VER).tar.xz, built with the options in this program's Makefile (FFMPEG_CONF);"; \
-	   echo "the program's own source is at https://github.com/morerokk/MHGURecomp, to rebuild it with a changed FFmpeg."; \
+	   echo "use the corresponding MHGU-XX-Relink source snapshot to rebuild with a changed FFmpeg."; \
 	   echo; cat $(FFMPEG_DIR)/src/COPYING.LGPLv2.1; } > $@
 
 $(B)/licenses/SDL3.txt: $(SDL3_DIR)/.built
@@ -684,22 +708,20 @@ runtime-objs: $(RT_OBJ)
 clean:  # (keeps $(B)/data, and the settings, caches and saves wherever the game ran)
 	rm -rf $(O) $(B)/*.dll $(B)/*.so $(EXE) $(UPDATER) $(B)/vkprobe.exe
 
-# make dist VERSION=0.10.4: the release archive of the build folder, for GitHub (tools/dist.py): in $(DIST)/,
-# Windows-MHGURecomp.<version>.zip or Linux-MHGURecomp.<version>.tar.gz (permissions kept), holding the programs,
-# the game code, the DLLs, licenses/, BONUS (the donor save for bonus/system, when given) and the empty folders the
-# player fills; never the game files, mods, settings or caches of $(B). It prints each archive's size and SHA-256.
-# On Windows, with the Android SDK installed (android/android.mk), it then makes the Android one too (android/apk.mk):
-# Android-MHGURecomp.<version>.apk, arm64 only, signed with the release key. ANDROID_DIST= leaves it out.
-DIST  ?= dist
+# The source snapshot never depends on a build, a game dump or a signing key.
+DIST ?= dist
+dist:
+	$(PY) tools/dist.py "$(DIST)"
+
+# Private builds contain recompiled game code and may include a save. Keep them outside dist/.
 BONUS ?= $(wildcard $(B)/bonus/system)
-ANDROID_DIST ?= $(if $(filter windows,$(PLATFORM)),$(wildcard $(if $(ANDROID_HOME),$(shell cygpath -u '$(ANDROID_HOME)'),/c/Android/Sdk)/ndk/*))
 CHECK_VERSION = @echo '$(VERSION)' | grep -Eq '^[0-9]+(\.[0-9]+)*$$' || \
-	{ echo "dist: '$(VERSION)' is not a release version: make dist VERSION=<the release's tag, e.g. 0.10.4>"; exit 1; }
+	{ echo "local package: use VERSION=<numeric version, e.g. 0.10.4>"; exit 1; }
 ifndef ANDROID
-dist: all
+.PHONY: local-dist
+local-dist: all
 	$(CHECK_VERSION)
-	$(PY) tools/dist.py $(B) $(DIST) $(PLATFORM) $(VERSION) $(if $(BONUS),--bonus "$(BONUS)")
-	$(if $(ANDROID_DIST),$(MAKE) PLATFORM=android ABI=arm64-v8a dist $(if $(BONUS),BONUS="$(abspath $(BONUS))"),@echo "dist: no Android SDK: no APK")
+	$(PY) tools/local_dist.py $(B) $(PLATFORM) $(VERSION) $(if $(BONUS),--bonus "$(BONUS)")
 endif
 
 .PHONY: all gen test-lift runtime-objs clean bundle data licenses pipelist cjkfont dist FORCE
@@ -710,7 +732,11 @@ endif
 
 # Exercise real ImGui navigation without a game dump or graphics device.
 .PHONY: test-settings-panel
-test-settings-panel: $(O)/rt/settings_panel.o $(O)/rt/binding_view.o $(O)/rt/actions.o $(O)/rt/modorder.o $(O)/rt/arcmerge.o $(O)/rt/config.o $(O)/rt/config_store.o $(O)/rt/log.o $(O)/imgui/imgui/imgui.o $(O)/imgui/imgui/imgui_draw.o $(O)/imgui/imgui/imgui_tables.o $(O)/imgui/imgui/imgui_widgets.o $(LIB_STAMPS)
+# The headless test stubs the runtime, including its save service.
+$(O)/settings-test/panel.o: runtime/settings_panel.cpp $(O)/version.id $(LIB_STAMPS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(IMGUIFLAGS) $(IMGUI_VK_INC) -DMHGU_VERSION='"$(VERSION)"' -Iruntime -c $< -o $@
+test-settings-panel: $(O)/settings-test/panel.o $(O)/rt/binding_view.o $(O)/rt/actions.o $(O)/rt/modorder.o $(O)/rt/arcmerge.o $(O)/rt/config.o $(O)/rt/config_store.o $(O)/rt/log.o $(O)/imgui/imgui/imgui.o $(O)/imgui/imgui/imgui_draw.o $(O)/imgui/imgui/imgui_tables.o $(O)/imgui/imgui/imgui_widgets.o $(LIB_STAMPS)
 	@mkdir -p $(O)/settings-test
 	$(CXX) $(IMGUIFLAGS) -Iruntime tests/test_settings_panel.cpp $(filter %.o,$^) $(SDL_LIBS) -o $(O)/settings-test/test-settings-panel$(if $(filter windows,$(PLATFORM)),.exe)
 	$(O)/settings-test/test-settings-panel$(if $(filter windows,$(PLATFORM)),.exe)

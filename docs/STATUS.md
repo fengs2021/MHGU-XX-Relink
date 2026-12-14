@@ -1371,7 +1371,7 @@ itself has no networking for this and never changes: `mhgurecomp` always just st
     starts the game after 10 s.
 - Version: the Makefile's `VERSION ?= git describe --tags` goes into the updater and the game's log ("MHGU Recomp
   <version>", runtime/main.c). Only an exact tag (`0.10.4`) updates itself: a build between tags or `unknown` is left
-  alone unless `--update-force` is given. `make dist VERSION=x.y.z` packs the release (tools/dist.py): a .zip for
+  alone unless `--update-force` is given. `make local-dist VERSION=x.y.z` packs a private build (tools/local_dist.py): a .zip for
   Windows, a .tar.gz for Linux (modes kept). It refuses a VERSION that isn't x.y.z and an updater built with another
   version.
 - HTTPS: WinHTTP on Windows; on Linux the system's libcurl loaded with dlopen (libcurl.so.4 /
@@ -2143,6 +2143,27 @@ refuses RWX memory keeps the interpreter (jit_tls, logged).
   Host tests pass. Not checked: a real controller, aiming / walking while aimed, the Prowler, the D-pad camera of the
   Control Types that have one (the same handler), Android.
 
+## NEON two-register misc group: interpreter, JIT and lifter (2026-12-12)
+
+- A Forge plugin built with plain clang `-O2 -mcpu=cortex-a57` stopped the port at a Hunter Art (exit 20: `interp:
+  unsupported neon 2misc (f3f90460 ...)`): clang's auto-vectorizer made `VCGT.F32 q8, q8, #0` out of a loop over 32
+  floats. The decoder (interp.c, and the same in tools/neon.py) read the A = 01 operation from bits 10:7, which hold
+  the F (float) bit too, so every float compare with zero, VABS.F32 and VNEG.F32 fell through to "unsupported". The
+  group's gate also took bits 11:8 = 10xx, which is VTBL / VTBX: a 4-register VTBL failed to lift (the sdk's
+  0x2658778) and a shorter one would have run as a 2misc op; VQMOVN ran as VMOVN (no saturation).
+- The group now lives in runtime/neon.c `neon_2misc` (the interpreter's two_misc calls it, so the JIT does too) with
+  what was missing: VPADDL / VPADAL, VCLS / VCLZ, VQABS / VQNEG, VSWP, VQMOVN / VQMOVUN, VSHLL #size, VCVT f16 <-> f32,
+  and ARMv8 VRINTN / X / A / Z / M / P and VCVTA / N / P / M. The lifter keeps its inline forms and calls neon_2misc for
+  the rest. Still unsupported: SHA1H / SHA1SU1 / SHA256SU0, VRECPE / VRSQRTE on integers, half-precision lanes.
+- make gen changes two sdk functions (0x2658778's VTBL, 0x27225a0's VCGE.F32 #0, both rt_udf before); main is
+  unchanged. A release needs make gen.
+- Checked: tools/test_lift.py `--neon-misc` (new: every 2misc encoding Capstone accepts, in place and between
+  registers, plus VTBL / VTBX of each length, on a fixed state of special floats and 8 random ones, against Unicorn):
+  374 words, 0 failing as lifted C, --interp, --interp-ops and --jit. The usual 6000-instruction runs on main and sdk
+  (lifted, --interp-ops, --jit): 0 failing. test_harness.c had lost two stubs and the interpreter modes jit_mem.c
+  (interp.c holds the JIT now); both fixed. Not checked: the plugin itself rebuilt with vectorization, AArch64 JIT
+  (it calls the same C), a phone.
+
 ## Next steps
 1. Modding tools: decode resident.arc tables (weapon00..14 Base/Level data: record layouts derivable from the game
    code that reads them), monster files per `arc/enemy/emXXX_YY.arc` (`attackdata`, `bodydata`, `dtbase`,
@@ -2355,7 +2376,7 @@ start zeroed (a plugin with an initialized one would see zeros; none of the inst
 relocation type this port doesn't know, or a damaged NRO, is skipped with a "[loader]" line (the imports nothing
 provides are named there too; MOD0, the dynamic section, DT_STRTAB / DT_STRSZ, symbol names and DT_HASH are bounds
 checked). Hook creation fails cleanly (no original, a log line) when the trampoline region is full, the tables are
-(1024 function hooks, 1024 trampolines, 1024 kept entry words, 512 interpreted functions), the next function starts
+(2048 function hooks, 2048 trampolines, 2048 kept entry words, 1024 interpreted functions), the next function starts
 under two words after an entry hook, or an inside-hook's function cannot run in the interpreter (the two words are
 put back); hooks may target a plugin's own code; Thumb targets are refused (the interpreter is ARM only; Forge hooks
 Thumb code too).

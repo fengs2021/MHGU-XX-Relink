@@ -28,6 +28,8 @@
 
 # MHGU Recomp
 
+> Relink 的触控基于 gu-native v0.1.6（MIT）。本文中的上游下载链接指向 MHGURecomp。关于本分支的来源与打包范围，请看[源码来源与分发说明](docs/SOURCE-PROVENANCE.md)。
+>
 > **来源：** 本仓库复制自 [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp)，原始项目的代码与贡献均归原作者 **Rokk** 所有。
 
 **怪物猎人 XX 超究极版**（Monster Hunter Generations Ultimate，Nintendo Switch，1.4.0 版）的原生 PC 移植版。它把游戏的 32 位 ARM 代码静态重编译为 C 代码，并运行在宿主运行时之上。Switch 的系统服务和 NVN 图形 API 在 Windows、Linux 和 Android 上重新实现，渲染使用 Vulkan。
@@ -133,7 +135,7 @@
 **Android 版仍处于实验阶段**！你需要：
 
 - 一台搭载 64 位 ARM 处理器、Android 10 及以上、GPU 驱动支持 Vulkan 1.1（FSR 需要 Vulkan 1.2）的手机、平板或 Android TV 设备。建议使用较新的中高端设备（骁龙 865 或更好），内存 6 GB 及以上；NVIDIA Shield TV Pro 2019（3 GB）也能运行，狩猎中约 41-45 fps。
-- 一个手柄（蓝牙或 USB）。没有触屏操作。
+- 触摸屏或手柄（蓝牙或 USB）。
 - 约 13 GB 的可用存储空间存放游戏文件（应用从其他文件夹复制文件期间需要 26 GB）。
 
 1. 从 [Releases 页面](https://github.com/morerokk/MHGURecomp/releases)下载 `Android-MHGURecomp.<version>.apk`，并在设备上打开它。第一次安装时，Android 会要求你允许浏览器或文件管理器安装应用。
@@ -413,29 +415,9 @@ make -j4 GAME=/c/path/to/game      # compile everything into build/
 
 ### 发布版本
 
-<details>
-<summary>面向维护者：构建并发布一个版本</summary>
+`make dist` 将 Git 已跟踪文件的当前内容打包到 `dist/MHGU-XX-Relink-source.zip`，并输出 SHA-256。包内保留许可和构建依赖，不含 Git 历史、游戏文件、存档或重编译游戏代码。打包前请核对尚未提交的改动。
 
-`make dist VERSION=<the release's tag>` 会以该版本号构建所有内容，并打包用于 GitHub：
-
-```bash
-git fetch --tags                          # (so builds between releases know the last one)
-make dist VERSION=0.10.4 BONUS=<path to the bonus savegame's system file>
-```
-
-在 Windows 上会生成 `dist\Windows-MHGURecomp.0.10.4.zip`；在 Linux 上（或在 WSL 中，配合 `B=build-linux O=obj-linux`）会生成 `dist/Linux-MHGURecomp.0.10.4.tar.gz`，它会保留程序的可执行权限。每个包中都有一个文件夹，内含 `mhgurecomp(.exe)`、`mhgugame.dll` / `.so`、`mhgurecomp-updater(.exe)`、附带的 DLL、`licenses\`、`bonus\system`（来自 `BONUS`，否则留空），以及空的 `data\`、`mods\` 和 `cheats\` 文件夹；绝不会包含任何游戏的内容，也不会包含构建文件夹中的设置、缓存或模组。`make dist` 会输出每个压缩包的 SHA-256。如果自上次 `make gen` 以来 `tools/gen.py` 或其他转换器源码有改动，它会停止：请先运行 `make gen`。
-
-在 Windows 上，如果安装了 Android SDK（见 [docs/research/android.md](docs/research/android.md)），`make dist` 还会生成 `dist\Android-MHGURecomp.0.10.4.apk`：仅限 arm64，内含 `pipelines.list`、`licenses` 和赠送存档，并用发布密钥签名。`ANDROID_DIST=` 可跳过它。Android 只会安装与已安装应用使用同一密钥签名的更新，所以每个版本都需要这个密钥：`%USERPROFILE%\.android\mhgurecomp-release.keystore`，以及同目录下 `mhgurecomp-release.keystore.pass` 中的密码。请备份好这两个文件，并把它们复制到每台用于发布版本的 PC 上。密钥不存在时 `make dist` 会停止；它绝不会自行生成新密钥。换用新密钥意味着玩家必须先卸载，而卸载会删除他们的游戏文件和存档。（密钥是用 `make PLATFORM=android release-key` 生成过一次的。）
-
-把这些压缩包（以及 APK）上传到一个标签与版本号完全一致（`0.10.4`，不带 `v`）的 GitHub release，作为正式版本发布，而不是预发布版本。更新器只看 GitHub 的“latest”版本，把它的标签与自身版本按数字比较（0.10.10 比 0.10.9 新），并选择以 `Windows-`（`.zip`）或 `Linux-`（`.tar.gz`，否则 `.zip`；也包括 `ArchLinux-`，这是 0.11.4 及以前使用的名称）开头的文件。GitHub 会记录每个上传文件的 SHA-256，更新器会校验它。如果要撤回一个有问题的版本，把它改为草稿或预发布版本即可：更新器就会把上一个版本当作最新版本。
-
-版本号来自 `git describe --tags`。不是恰好对应某个标签的构建（`0.10.3-4-gabc1234`）永远不会自我更新，因此开发版构建不会被正式版本替换（`--update-force` 可以强制更新）。用于测试更新器的选项：`--update-no-launch`（更新后不启动游戏）和 `MHGU_UPDATE_API=<url>`（另一个“latest release”地址）。
-
-`make` 会在 `licenses\` 中放入每份副本必须附带的全部内容：本项目的 `LICENSE.txt`、`THIRD_PARTY_NOTICES.txt`（编译进程序的代码）、FFmpeg 的许可证，在 Windows 上还有附带 DLL 所对应的 MSYS2 软件包以及链接进程序的库的许可证。`licenses\README.txt` 列出了它们的版本以及对应源码的确切位置，并包含一份针对其中 LGPL DLL（libiconv，SDL3 使用它）源码的书面提供承诺：发布版本的人就是作出这项承诺的人，所以请把这些源码保留三年（其中给出的 MSYS2 地址是一份副本）。
-
-exe 首次启动时会创建 `mods` 和 `cheats` 文件夹以及 ini 文件。之后玩家按上文所述放入自己的 `data\`。
-
-</details>
+自用时，先运行 `make gen`。`make local-dist VERSION=0.10.4` 在 `build/private/` 生成桌面压缩包，`make PLATFORM=android local-apk VERSION=0.10.4` 在 `build-android/private/` 生成签名的 arm64 APK。这些构建含游戏代码，请勿分发。详见 [Android 签名](docs/research/android.md)和[源码来源与分发说明](docs/SOURCE-PROVENANCE.md)。
 
 ### Linux
 

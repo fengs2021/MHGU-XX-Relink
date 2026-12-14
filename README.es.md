@@ -28,6 +28,8 @@
 
 # MHGU Recomp
 
+> Relink adapta los controles táctiles de gu-native v0.1.6 (MIT). Los enlaces de descarga de MHGURecomp corresponden al proyecto original. Consulta el [origen del código y la distribución de Relink](docs/SOURCE-PROVENANCE.md).
+>
 > **Origen:** Este repositorio es una copia de [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp).
 > Todo el crédito del trabajo original corresponde a su autor, **Rokk**.
 
@@ -143,7 +145,7 @@ Para importar tus partidas de la Switch, pon los archivos `system` y `system_bac
   driver de GPU con Vulkan 1.1 (FSR necesita Vulkan 1.2). Cuenta con un dispositivo reciente de gama media o alta
   (Snapdragon 865 o mejor) con 6 GB de RAM o más; una NVIDIA Shield TV Pro 2019 (3 GB) también lo mueve, a 41-45 fps en
   una cacería.
-- Un mando (Bluetooth o USB). No hay controles táctiles.
+- Una pantalla táctil o un mando (Bluetooth o USB).
 - Unos 13 GB libres para los archivos del juego (26 GB mientras la app los copia desde otra carpeta).
 
 1. Descarga `Android-MHGURecomp.<versión>.apk` desde la
@@ -629,55 +631,9 @@ haría un paquete de una distribución; esa compilación solo funciona entonces 
 
 ### Publicar una versión
 
-<details>
-<summary>Para mantenedores: compilar y publicar una versión</summary>
+`make dist` crea `dist/MHGU-XX-Relink-source.zip` con los archivos bajo control de Git y muestra su SHA-256. Revisa los cambios sin confirmar antes de compartirlo. Incluye las licencias y las dependencias de compilación, sin el historial de Git, los archivos del juego, las partidas guardadas ni el código recompilado del juego.
 
-`make dist VERSION=<la etiqueta de la versión>` compila todo con esa versión y lo empaqueta para GitHub:
-
-```bash
-git fetch --tags                          # (para que las compilaciones entre versiones conozcan la última)
-make dist VERSION=0.10.4 BONUS=<ruta al archivo system de la partida extra>
-```
-
-En Windows eso escribe `dist\Windows-MHGURecomp.0.10.4.zip`; en Linux (o en WSL, con `B=build-linux O=obj-linux`)
-`dist/Linux-MHGURecomp.0.10.4.tar.gz`, que mantiene los programas ejecutables. Cada uno contiene una carpeta con
-`mhgurecomp(.exe)`, `mhgugame.dll` / `.so`, `mhgurecomp-updater(.exe)`, las DLL incluidas, `licenses\`,
-`bonus\system` (de `BONUS`, si no, vacío) y las carpetas vacías `data\`, `mods\` y `cheats\`; nunca nada del juego, ni
-los ajustes, cachés o mods de la carpeta de compilación. `make dist` muestra el SHA-256 de cada archivo. Se detiene si
-`tools/gen.py` u otras fuentes del traductor cambiaron desde el último `make gen`: ejecútalo antes.
-
-En Windows, cuando el SDK de Android está instalado (ver [docs/research/android.md](docs/research/android.md)),
-`make dist` escribe también `dist\Android-MHGURecomp.0.10.4.apk`: solo arm64, con `pipelines.list`, `licenses` y la
-partida extra dentro, firmado con la clave de publicación. `ANDROID_DIST=` lo deja fuera. Android solo instala una
-actualización firmada con la misma clave que la app instalada, así que todas las versiones necesitan esa clave:
-`%USERPROFILE%\.android\mhgurecomp-release.keystore` y su contraseña en `mhgurecomp-release.keystore.pass` al lado.
-Guarda copias de las dos y cópialas a cada PC que publique versiones. `make dist` se detiene si la clave no está; nunca
-crea una nueva por sí solo. Una clave nueva obliga a los jugadores a desinstalar primero, y desinstalar borra sus
-archivos del juego y sus partidas. (`make PLATFORM=android release-key` la creó una vez.)
-
-Sube los archivos (y el APK) a una release de GitHub cuya etiqueta sea exactamente esa versión (`0.10.4`, sin `v`),
-como release normal, no como pre-release. El actualizador solo mira la release "latest" de GitHub, compara su etiqueta
-con su propia versión como números (0.10.10 es más nueva que 0.10.9) y elige el archivo que empieza por `Windows-`
-(`.zip`) o `Linux-` (`.tar.gz`, si no, `.zip`; también `ArchLinux-`, el nombre hasta la 0.11.4). GitHub registra el
-SHA-256 de cada subida, que el actualizador comprueba. Para retener una versión rota, conviértela en borrador o
-pre-release: el actualizador verá entonces la anterior como la última.
-
-La versión sale de `git describe --tags`. Una compilación que no es exactamente una etiqueta (`0.10.3-4-gabc1234`)
-nunca se actualiza sola, así que una versión de desarrollo nunca se sustituye por una release (`--update-force` lo
-anula). Opciones para probar el actualizador: `--update-no-launch` (no iniciar el juego después) y
-`MHGU_UPDATE_API=<url>` (otra dirección de "latest release").
-
-`make` llena `licenses\` con todo lo que una copia tiene que llevar: el `LICENSE.txt` de este proyecto,
-`THIRD_PARTY_NOTICES.txt` (código compilado dentro), la licencia de FFmpeg y, en Windows, las licencias de los
-paquetes de MSYS2 detrás de las DLL incluidas y de las bibliotecas enlazadas. `licenses\README.txt` las lista con sus
-versiones y dónde está su código fuente exacto, e incluye una oferta escrita del código fuente de la DLL LGPL entre
-ellas (libiconv, que usa SDL3): quien publica la versión hace esa oferta, así que ten esos códigos fuente a mano
-durante tres años (la dirección de MSYS2 que indica es una copia).
-
-El exe crea las carpetas `mods` y `cheats` y el ini en el primer inicio. Después, los jugadores añaden su propio
-`data\` como se describe arriba.
-
-</details>
+Para uso personal, después de `make gen`, `make local-dist VERSION=0.10.4` crea un archivo de escritorio en `build/private/`. `make PLATFORM=android local-apk VERSION=0.10.4` genera un APK arm64 firmado en `build-android/private/`. No distribuyas estas compilaciones, pues contienen código del juego. Consulta la [firma de Android](docs/research/android.md) y el [origen del código](docs/SOURCE-PROVENANCE.md).
 
 ### Linux
 
