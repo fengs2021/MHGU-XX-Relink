@@ -697,9 +697,22 @@ static int written_mprotect(uint64_t addr, uint64_t size, uint64_t *pages, int m
 void (*plat_touch_hook)(uint64_t guest_addr, int write);
 static void fault_handler(int sig, siginfo_t *si, void *uc);
 
+#if MHGU_MOBILE
+extern uint64_t g_guest_base;
+extern uint64_t ohos_pick_guest_base(uint64_t size);
+#endif
 bool plat_reserve_guest(uint64_t base, uint64_t size) {
+#if defined(MHGU_OHOS)
+    uint64_t picked = ohos_pick_guest_base(size);
+    if (!picked) return false;
+    g_guest_base = picked;
+    base = picked;
+    void *p = mmap((void *)(uintptr_t)base, size, PROT_NONE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+#else
     void *p = mmap((void *)(uintptr_t)base, size, PROT_NONE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE | MAP_NORESERVE, -1, 0);
+#endif
     if (p != (void *)(uintptr_t)base) return false;
     g_lo = base;
     g_hi = base + size;

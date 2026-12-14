@@ -38,12 +38,54 @@
 
 static char home_dir[1024];
 
+// The guest address window (4 GB, runtime/src cpu.h's GUEST_BASE) is claimed before anything else can map there.
+// OHOS gives a process 39-bit addresses on some kernels and REFUSES MAP_FIXED_NOREPLACE over free ranges, so the
+// fixed 1 TB base of a PC build fails and main()'s constructor exits EXIT_CRASH_RECOMP before any of its own code
+// runs (seen as `Unexpected call: exit(20)` with no runtime log at all). Pick a free candidate from /proc/self/maps
+// instead and MAP_FIXED it there; GUEST_BASE reads this at every use (cpu.h).
+uint64_t g_guest_base = 0x1000000000ull;
+
+uint64_t ohos_pick_guest_base(uint64_t size) {
+    static const uint64_t cands[] = {0x1000000000ull, 0x1400000000ull, 0x1800000000ull, 0x2000000000ull,
+                                     0x3000000000ull, 0x4000000000ull, 0x6000000000ull, 0x8000000000ull};
+    char *maps = NULL;
+    FILE *mf = fopen("/proc/self/maps", "r");
+    if (mf) {
+        fseek(mf, 0, SEEK_END);
+        long mlen = ftell(mf);
+        fseek(mf, 0, SEEK_SET);
+        maps = (char *)malloc((size_t)mlen + 1);
+        if (maps) {
+            if (fread(maps, 1, (size_t)mlen, mf) != (size_t)mlen) { free(maps); maps = NULL; }
+            else maps[mlen] = 0;
+        }
+        fclose(mf);
+    }
+    if (!maps) return 0;  // without a snapshot assume nothing is free: never stomp
+    uint64_t chosen = 0;
+    for (unsigned i = 0; i < sizeof cands / sizeof *cands && !chosen; i++) {
+        const uint64_t lo = cands[i], hi = cands[i] + size;
+        bool busy = false;
+        for (char *ln = maps; ln && *ln; ) {
+            uint64_t a = 0, b = 0;
+            if (sscanf(ln, "%lx-%lx", &a, &b) == 2 && a < hi && b > lo) { busy = true; break; }
+            char *nl = strchr(ln, '\n');
+            ln = nl ? nl + 1 : NULL;
+        }
+        if (!busy) chosen = cands[i];
+    }
+    free(maps);
+    return chosen;
+}
+
 // The app's files folder: what the ArkTS shell chose (MHGU_HOME), else the sandbox's own files dir ($HOME).
 const char *android_home(void) {
     if (home_dir[0]) return home_dir;
     const char *from_shell = getenv("MHGU_HOME");
     const char *fallback = getenv("HOME");
-    const char *use = (from_shell && *from_shell == '/') ? from_shell : (fallback && *fallback == '/') ? fallback : ".";
+    const char *use = (from_shell && *from_shell == '/') ? from_shell
+                    : (fallback && *fallback == '/') ? fallback
+                    : "/data/storage/el2/base/haps/entry/files";
     snprintf(home_dir, sizeof home_dir, "%s", use);
     return home_dir;
 }

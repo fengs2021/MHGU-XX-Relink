@@ -1,5 +1,16 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { common } from '@kit.AbilityKit';
 import mhgu from 'libmhgu.so';
+import { fileIo as fs } from '@kit.CoreFileKit';
+
+function probe(ctx: Object, line: string): void {
+  try {
+    const path = (ctx as common.UIAbilityContext).filesDir + '/ark_probe.log';
+    const f = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.APPEND);
+    fs.writeSync(f.fd, line + '\n');
+    fs.closeSync(f);
+  } catch (e) { /* no-op */ }
+}
 
 const DOMAIN: number = 0x4D4755;
 const TAG: string = 'MHGUShell';
@@ -7,30 +18,47 @@ const TAG: string = 'MHGUShell';
 @Entry
 @Component
 struct Index {
-  // XComponent 的 native 节点 id：同一个字符串交给 libmhgu.so / libmhgucore.so 去取 OH_NativeXComponent。
-  // API 21+ 的 SDK 只保留 XComponent(options) 这一种签名（旧的 XComponent(id, type, params) 已被删掉），
-  // 'node' 类型用 XComponentType.NODE 表达，语义与 type: "node" 一致。
-  private xcomponentId: string = 'mhguSurface';
+  // SURFACE 才有 surfaceId（getXComponentSurfaceId works only on SURFACE/TEXTURE）。NODE 是给自绘画布用的，
+  // 核心侧要用 OH_NativeWindow_CreateNativeWindowFromSurfaceId，所以必须是 SURFACE。
+  private xc: XComponentController = new XComponentController();
+  private filesDir: string = '';
+
+  aboutToAppear(): void {
+    probe(getContext(this), 'Index.aboutToAppear');
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      this.filesDir = ctx.filesDir;
+      mhgu.setHome(this.filesDir);
+      hilog.info(DOMAIN, TAG, 'filesDir=%{public}s', this.filesDir);
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'aboutToAppear: %{public}s', JSON.stringify(e));
+    }
+  }
 
   aboutToDisappear(): void {
     try { mhgu.stop(); } catch (e) { hilog.warn(DOMAIN, TAG, 'mhgu.stop failed: %{public}s', JSON.stringify(e)); }
   }
 
+  private onSurface(why: string): void {
+    probe(getContext(this), 'Index.onSurface ' + why);
+    try {
+      const sid = this.xc.getXComponentSurfaceId();
+      const rect = this.xc.getXComponentSurfaceRect();
+      const rc: number = mhgu.start(sid, rect.surfaceWidth, rect.surfaceHeight);
+      hilog.info(DOMAIN, TAG, '%{public}s sid=%{public}s %{public}dx%{public}d rc=%{public}d',
+        why, sid, rect.surfaceWidth, rect.surfaceHeight, rc);
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'onSurface %{public}s failed: %{public}s', why, JSON.stringify(e));
+    }
+  }
+
   build() {
-    // @Entry 的 build 必须有容器做根节点，Stack 只是给 XComponent 当壳，不带任何 UI。
     Stack() {
-      XComponent({ id: this.xcomponentId, type: XComponentType.NODE })
+      XComponent({ id: 'mhguSurface', type: XComponentType.SURFACE, controller: this.xc })
         .width('100%')
         .height('100%')
-        .onLoad(() => {
-          // 壳只做一件事：把组件 id 交给原生核心，画面由 libmhgucore.so 自己往这个 native 节点上渲染。
-          try {
-            const rc: number = mhgu.start(this.xcomponentId);
-            hilog.info(DOMAIN, TAG, 'mhgu.start(%{public}s) rc=%{public}d', this.xcomponentId, rc);
-          } catch (e) {
-            hilog.error(DOMAIN, TAG, 'mhgu.start failed: %{public}s', JSON.stringify(e));
-          }
-        })
+        .onLoad(() => this.onSurface('load'))
+        .onAreaChange(() => this.onSurface('area'))
     }
     .width('100%')
     .height('100%')

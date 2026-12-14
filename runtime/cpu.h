@@ -8,7 +8,10 @@
 #include <stdint.h>
 #include <string.h>
 
-#ifdef __ANDROID__
+#if defined(__OHOS__)
+extern uint64_t g_guest_base;        // chosen at load time by platform/ohos.c (39-bit user space, MAP_FIXED probe)
+#define GUEST_BASE (g_guest_base)
+#elif defined(__ANDROID__)
 #define GUEST_BASE 0x1000000000ull   // 64 GB: most Android kernels give a process 512 GB (39-bit addresses), and map
                                      // its libraries and heap near the top of that
 #else
