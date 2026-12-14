@@ -134,6 +134,8 @@
     .touch_deadzone = 0.04f,
     .touch_cam_right = 0,
     .touch_float = 0,
+    .touch_dpad_menus = 0,
+    .touch_stick_run = 1,
     .touch_vibration = 1,                                                                           \
     .touch_show = TOUCH_SHOW_DEFAULT,                                                               \
     /* [Mouse] */                                                                                   \
@@ -1175,6 +1177,8 @@ const ConfigSetting g_settings[] = {
     {"Touch", "Deadzone", SET_FLOAT, F(touch_deadzone), 0, 0.0f, 0.4f, NULL, NULL, false, ERR_MISC},
     ON_OFF("Touch", "CameraRightHalf", touch_cam_right, false),
     ON_OFF("Touch", "FloatingStick", touch_float, false),
+    ON_OFF("Touch", "DpadInMenus", touch_dpad_menus, false),
+    ON_OFF("Touch", "StickRun", touch_stick_run, false),
 #undef COMBO
     {"Mouse", "MouseSensitivity", SET_FLOAT, F(mouse_sensitivity), 0, 0.1f, 10.0f, NULL, NULL, false, ERR_VIEW},
     {"Mouse", "MouseSensitivityY", SET_FLOAT, F(mouse_sensitivity_y), 0, 0.1f, 10.0f, NULL, NULL, false, ERR_MOUSE},

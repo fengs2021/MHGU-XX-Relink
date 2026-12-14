@@ -185,7 +185,8 @@ bool is_dpad(int i) { return i == C_DPAD || i == C_HDPAD; }
 bool in_mode(int i, bool menu) {  // (the menus: the d-pad, the diamond, the shoulders, Minus, Plus and the settings)
     // (no run button: the thumb past the stick's rim runs; what a hunt can do without is off until asked for: [Touch] Show*)
     if (i == C_RUN) return false;
-    if (i == C_DPAD) return menu && !config_live_touch_show(TB_STICK);  // (the stick hidden: something must move the cursor)
+    if (i == C_DPAD)  // (the stick hidden: something must move the cursor; [Touch] DpadInMenus keeps it beside the stick)
+        return menu && (g_config.touch_dpad_menus || !config_live_touch_show(TB_STICK));
     if (i == C_MZL || i == C_MZR) return menu && config_live_touch_show(show_setting(i));  // (asked for only)
     if (i > C_DPAD) return menu;
     if (menu) return i == C_MENU || i == C_SETTINGS || (i == C_STICK && config_live_touch_show(TB_STICK));
@@ -1175,7 +1176,7 @@ extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, 
         if (dbg) fprintf(stderr, "[touch] weapon %s\n", drawn == 1 ? "out" : drawn == 0 ? "sheathed" : "(not known)");
         drawn_was = drawn;
     }
-    if (s.stick_on && moving && s.h > 0 && drawn != 1) {
+    if (s.stick_on && moving && s.h > 0 && drawn != 1 && g_config.touch_stick_run) {  // ([Touch] StickRun)
         float r = DEFS[C_STICK].r * s.layout.scale[C_STICK] * s.h, d = hypotf(s.fx - s.bx, s.fy - s.by);
         static bool was;
         was = d > r * (was ? 1.45f : 1.6f);  // (well past the rim: a thumb at the edge in a fight still walks;

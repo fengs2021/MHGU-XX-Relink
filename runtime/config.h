@@ -175,6 +175,8 @@ typedef struct {
     float touch_deadzone;     // [Touch] Deadzone: how far the stick's centre gives way, 0 .. 0.4
     int touch_cam_right;      // [Touch] CameraRightHalf: only a drag on the right half turns the camera
     int touch_float;          // [Touch] FloatingStick: the stick's centre taken where the thumb lands
+    int touch_dpad_menus;     // [Touch] DpadInMenus: the d-pad stays in the menus with the stick shown
+    int touch_stick_run;      // [Touch] StickRun: the thumb past the rim runs, the dash
     int touch_vibration;      // [Touch] Vibration: a short tick when a touch control is pressed (runtime/haptics.c)
     int phone_rumble;         // [Controls] PhoneRumble: the game's rumble on the phone's vibrator too (runtime/haptics.c)
     int lock_on;              // [Controls] LockOn: the camera stays on the monster, and with it a bow's or gun's shots (touch.cpp)
