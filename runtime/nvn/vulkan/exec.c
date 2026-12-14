@@ -24,6 +24,7 @@
 #endif
 
 #include "../../kernel.h"
+#include "../../touch.h"
 #include "fsr.h"
 #include "hdr.h"
 #include "shaders.h"
@@ -31,6 +32,18 @@
 #ifdef MHGU_DUAL_SCREEN
 #include "bottom_hud.h"
 #endif
+
+// [Touch] MoveHUD, while the touch controls show (runtime/touch.cpp), on the game's 1280x720 canvas (cbuf_info):
+//   the status (clock, health, stamina, sharpness, name: layer 103 above y 500) to the screen's left edge
+//   the item bar (layer 103 from y 500: x 992..1238 with its label) to the bottom middle, where a tap uses the item
+//     and a swipe turns the bar
+//   the Hunter Arts panels (layer 100, x 709..957 with their button icons, y 618..708: two rows; a third above them)
+//     to the top right, the target
+//     camera's icons (layer 100 at x 1200, y 42..82) left of them
+#define ITEM_BAR_DX (-475.0f)       // (x 992..1238 -> 517..763: the middle)
+#define ARTS_DX (311.0f)            // (x 709..957 -> 1020..1268, then anchored to the screen's right edge)
+#define ARTS_TOP 41.0f              // the top row's first piece goes to this y (two rows: 631 -> 41; three: the same)
+#define TARGET_DX (-250.0f)         // (x 1200 -> 950, from the right edge: left of the arts)
 
 static uint64_t stat_draws, stat_skipped, stat_passes, stat_dispatches, stat_snapshots;
 // (MHGU_VK_STATS) time spent: translating command lists, waiting for the GPU, guest memory copied per submission
@@ -3726,7 +3739,7 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
         menulearn_piece((const float *)G2H((uint32_t)r.addr));
     }
     if (screen_pass && !st.ds[0] &&
-        fabsf(g_render_aspect - 16.0f / 9.0f) > 0.01f) {
+        (fabsf(g_render_aspect - 16.0f / 9.0f) > 0.01f || touch_visible())) {
         if (size >= 64) {
             float m[16];
             memcpy(m, G2H((uint32_t)r.addr), 64);
@@ -3766,8 +3779,10 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                 }
                 // Front-end screens keep their backdrop 16:9: the HUD stays on it as with the 16:9 anchor. Edges / 21:9 / 32:9
                 // took their centred menus (layer 100, x 640, anchored Right) and the help box (96) off it, to the sides.
-                if (fabsf(pos_z - 250.0f) < 0.5f && fabsf(pos_x - 640.0f) < 0.5f && fabsf(pos_y - 360.0f) < 0.5f)
+                if (fabsf(pos_z - 250.0f) < 0.5f && fabsf(pos_x - 640.0f) < 0.5f && fabsf(pos_y - 360.0f) < 0.5f) {
                     ui_frontend_pass = true, ui_frontend_frame = g_present_count;
+                    touch_hud_menu();
+                }
                 float anchor_aspect = ui_frontend_pass ? 16.0f / 9.0f : g_ui_anchor_aspect;  // (config.c: 16:9 .. the screen's)
                 if (anchor_aspect > g_render_aspect) anchor_aspect = g_render_aspect;
                 float a_ratio = anchor_aspect / g_render_aspect;
@@ -3776,6 +3791,12 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
 
                 bool is_3d_overlay = (pos_z > 180.0f);
                 float new_pos_x = pos_x, new_pos_y = pos_y;
+                bool item_bar_move = false, arts_move = false, target_move = false, status_edge = false;
+                // the hunt's HUD (not a menu, the results, a loading screen, the title): its item bar, Hunter Arts and
+                // target camera answer a finger (runtime/touch.cpp), moved or not; with the touch controls they move
+                bool hunt_hud = !ui_menu_pass && !ui_results_pass && !ui_results_last && !ui_loading_pass && !ui_title_pass &&
+                                !ui_meownster_pass;
+                bool item_bar_part = false, arts_part = false, target_part = false;
                 bool grouped = false;
                 int vgroup = 1;
                 float zgroup = pos_z;  // (the layer its group is on: a menu window's text, 94, joins the window's 97)
@@ -3836,8 +3857,13 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                         // "QUEST" (x -17) left of the rest.
                         if (fabsf(pos_z - 97.0f) < 0.5f && fabsf(pos_x - 640.0f) < 0.5f && (pos_y < 60.0f || pos_y > 680.0f))
                             ui_stamp_pass = true;
+                        if (fabsf(pos_z - 97.0f) < 0.5f && !ui_stamp_pass && !(pos_x < 620.0f && pos_y >= 540.0f))
+                            touch_hud_menu();  // exclude the quest banner and chat log
                         if (ui_stamp_pass) anchor = ANCHOR_CENTER;
                     } else if (fabsf(pos_z - 100.0f) < 0.5f) {
+                        // (a window on this layer, the multiplayer menu or the hub's form: a stretched panel, which the
+                        // HUD's parts here never are, in a hunt: the touch controls' menu layout)
+                        if (fabsf(m[0]) > 2.0f && fabsf(m[5]) > 2.0f) touch_hud_menu();
                         // 100.0: Hunter Arts HUD and bottom right prompts (y > 600) -> Bottom anchor
                         // Target cam selector (right edge, y 42..82: x > 1000, y < 360) -> Top anchor, so it stays by the minimap.
                         // (Windows centered on this layer, x 640, must stay one piece: they keep the Bottom anchor.)
@@ -3847,6 +3873,15 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                         // of layer 97: one anchor for the whole window, or it splits. Without a menu in the pass (the results screen, whose
                         // labels on the left and numbers on the right are one table) they stay Bottom like the rest of the layer.
                         vanchor = ((pos_x > 1000.0f && pos_y < 360.0f) || pos_y < 10.0f || (ui_menu_pass && pos_x < 630.0f && pos_y < 560.0f)) ? V_TOP : V_BOTTOM;
+                        // Touch controls (runtime/touch.cpp): the hunt's Hunter Arts panels (x 726..842, y 560..720: up
+                        // to three rows) to the top right, the target camera's icons (x 1200, y < 100) left of them
+                        if (hunt_hud && pos_x >= 700.0f && pos_x <= 900.0f && pos_y > 560.0f) {
+                            arts_part = true;
+                            if (g_touch_hud) vanchor = V_TOP, arts_move = true;
+                        } else if (hunt_hud && fabsf(pos_x - 1200.0f) < 1.0f && pos_y < 100.0f) {
+                            target_part = true;
+                            target_move = g_touch_hud != 0;
+                        }
                     } else if (fabsf(pos_z - 103.0f) < 0.5f) {
                         // 103.0: In-hunt Status HUD & Item Selector
                         // Status HUD (Clock, HP bar, Stamina, gauges, palico status: y < 500) -> Left anchor
@@ -3858,11 +3893,19 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                         if (pos_y < 300.0f || (pos_y < 500.0f && pos_x < 900.0f)) {
                             anchor = ANCHOR_LEFT;
                             vanchor = V_TOP;
+                            status_edge = g_touch_hud && hunt_hud;  // (touch controls: at the screen's left edge)
                         } else {
                             anchor = ANCHOR_RIGHT;
                             vanchor = V_BOTTOM;
                             // the item bar is drawn through a scissor sized for the original layout; it cut the moved bar
-                            ui_relax_scissor = true;
+                            ui_relax_scissor = s < 1.0f || sy < 1.0f || (g_touch_hud && hunt_hud);
+                            // Touch controls on the screen (runtime/touch.cpp): the bar goes to the bottom middle, out of
+                            // the right thumb's buttons, where a tap on it uses the item and a swipe turns it
+                            item_bar_part = hunt_hud && pos_y >= 500.0f;
+                            if (g_touch_hud && hunt_hud) {
+                                anchor = ANCHOR_CENTER;
+                                item_bar_move = true;
+                            }
                         }
                     } else if (fabsf(pos_z - 105.0f) < 0.5f) {
                         // 105.0: Minimap & Target Cam
@@ -3924,15 +3967,36 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                     } else {
                         new_pos_x = 640.0f + (pos_x - 640.0f) * s;
                     }
+                    if (status_edge) new_pos_x = pos_x * s;
+                    // (each moved part where the player put it in the touch layout editor, runtime/touch.cpp)
+                    if (item_bar_move) new_pos_x += (ITEM_BAR_DX + g_touch_zone_dx[TZ_ITEM]) * s;
+                    if (arts_move) new_pos_x = 1280.0f - (1280.0f - (pos_x + ARTS_DX + g_touch_zone_dx[TZ_ARTS])) * s;
+                    if (target_move) new_pos_x = 1280.0f - (1280.0f - (pos_x + TARGET_DX + g_touch_zone_dx[TZ_TARGET])) * s;
                     int v = vanchor == V_TOP ? 0 : vanchor == V_BOTTOM ? 2 : 1;
                     ui_recent[ui_nrecent % UI_RECENT].x = pos_x, ui_recent[ui_nrecent % UI_RECENT].y = pos_y;
                     ui_recent[ui_nrecent % UI_RECENT].z = pos_z;
                     ui_recent[ui_nrecent % UI_RECENT].vanchor = (uint8_t)v;
                     ui_recent[ui_nrecent % UI_RECENT].hanchor = (uint8_t)anchor;
                     ui_nrecent++;
-                    if (vanchor == V_TOP) new_pos_y = pos_y * sy;
+                    if (arts_move) {
+                        static uint64_t arts_frame;
+                        static float arts_top = 631.0f, arts_top_now = 1e9f;
+                        if (g_present_count != arts_frame) {
+                            if (arts_top_now < 1e9f) arts_top = arts_top_now;
+                            arts_top_now = 1e9f, arts_frame = g_present_count;
+                        }
+                        if (pos_y < arts_top_now) arts_top_now = pos_y;
+                        new_pos_y = (pos_y - fminf(arts_top, arts_top_now) + ARTS_TOP) * sy;
+                    }
+                    else if (vanchor == V_TOP) new_pos_y = pos_y * sy;
                     else if (vanchor == V_BOTTOM) new_pos_y = 720.0f - (720.0f - pos_y) * sy;
                     else new_pos_y = 360.0f + (pos_y - 360.0f) * sy;
+                    if (item_bar_move) new_pos_y += g_touch_zone_dy[TZ_ITEM] * sy;
+                    if (arts_move) new_pos_y += g_touch_zone_dy[TZ_ARTS] * sy;
+                    if (target_move) new_pos_y += g_touch_zone_dy[TZ_TARGET] * sy;
+                    if (item_bar_part) touch_hud_piece(TZ_ITEM, pos_x, pos_y, new_pos_x, new_pos_y);
+                    if (arts_part) touch_hud_piece(TZ_ARTS, pos_x, pos_y, new_pos_x, new_pos_y);
+                    if (target_part) touch_hud_piece(TZ_TARGET, pos_x, pos_y, new_pos_x, new_pos_y);
                     // One anchor per window (ui_group_end), on a picture narrower than 16:9. Not for the hunt's status HUD
                     // and item bar (103), the minimap (105), the loading screen, or the bars that belong to an edge (a
                     // cinematic's at y 0 / 720, the Quest Complete border sliding in from y 739).
@@ -3947,6 +4011,7 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                         !ui_frontend_pass && !ui_title_pass && !ui_loading_pass && !ui_stamp_pass && !ui_results_pass &&
                         !ui_results_last && !ui_meownster_pass && pos_y >= 10.0f && pos_y <= 712.0f)
                         grouped = true;
+                    if (arts_move || target_move) grouped = false;
                     vgroup = v;
                     if (menu_text) zgroup = 97.0f;
                     if (g_hudtrace_active)
