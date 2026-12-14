@@ -48,3 +48,15 @@ int mhgu_ohos_key(int scancode, int keycode, int down) {
     e.key.down = down != 0;
     return SDL_PushEvent(&e) ? 0 : -1;
 }
+
+// App lifecycle as ArkTS sees it: 0 foreground, 1 background. SDL's OHOS backend does not send SDL's application
+// events itself, and runtime/host_input.c resets the touch controls and stops haptics on WILL_ENTER_BACKGROUND.
+int mhgu_ohos_app(int state) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = state ? SDL_EVENT_WILL_ENTER_BACKGROUND : SDL_EVENT_WILL_ENTER_FOREGROUND;
+    int rc = SDL_PushEvent(&e) ? 0 : -1;
+    e.type = state ? SDL_EVENT_DID_ENTER_BACKGROUND : SDL_EVENT_DID_ENTER_FOREGROUND;
+    if (!SDL_PushEvent(&e)) rc = -1;
+    return rc;
+}

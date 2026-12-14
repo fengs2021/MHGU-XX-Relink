@@ -15,13 +15,13 @@
 | 9 | 输入法 | 系统键盘直连（改名、聊天） | `runtime/platform/ohos_ime.c`：轮询 `textinput_active()`/`overlay_wants_text()` → InputMethod C API Attach + 回调 → `SDL_EVENT_TEXT_INPUT`/按键 | 已接，待实机验 |
 | 10 | 震动 | Haptics.java（短震 + 游戏震动） | `haptics.c` 的 `__OHOS__` 分支：`OH_Vibrator_PlayVibration`（tap 12ms TOUCH；rumble 按时长脉动 MEDIA）；已声明 `VIBRATE` | 已接，待实机验 |
 | 11 | 错误弹窗 | `SDL_ShowMessageBox` → AlertDialog | `plat_error_box` 写 `files/last_error.txt`；launcher 每 1.5s `mhgu.pullError()` → `AlertDialog.show` | 已接，待验 |
-| 12 | 崩溃日志分享 | LogActivity「Share log」 | `mhgu_stderr.log` 落盘，尚无入口 | **差** |
-| 13 | 云存档（WebDAV） | 设置里填坚果云账号，libcurl 直连 | runtime 自带 cloud_panel + curl 已编入；需 `INTERNET` 权限 + 实网验证 | 待验 |
+| 12 | 崩溃日志分享 | LogActivity「Share log」 | 崩溃退出后 `home/last-run-crashed` 标记；下次启动 launcher 弹「上次运行异常退出」并把日志尾部（mhgu_stderr.log/log.txt 各 3KB）复制到剪贴板（SDK 里的 @kit.ShareKit 是空实现桩，故走剪贴板）；标记随后删除 | 已接，待验 |
+| 13 | 云存档（WebDAV） | 设置里填坚果云账号 | Android 的云在 Java 层（CloudActivity/WebDavClient）；OHOS 的 runtime cloud_panel 是 Windows 专用（<windows.h>/Rust），当前未编入；`INTERNET`/`GET_NETWORK_INFO` 权限已声明 | **差**：需在 ArkTS 复刻 WebDAV 客户端（或启 Windows 版 cloud） |
 | 14 | 返回键 | 关设置面板；再按退出 | 游戏页 `onBackPress` → `mhgu.key(41,27,1/0)`（SDL ESC）；选择页才退出 | 已接，待验 |
-| 15 | 切后台/恢复 | Activity pause/resume，音频焦点处理 | 现在不 stop；音频/暂停未显式处理 | 待验 |
+| 15 | 切后台/恢复 | Activity pause/resume，音频焦点处理 | EntryAbility.onBackground/onForeground → `mhgu.appEvent(1/0)` → SDL `WILL/DID_ENTER_BACKGROUND/FOREGROUND`（runtime 在 BACKGROUND 时 `touch_reset()+haptics_stop()`）；不 stop runtime | 已接，待验 |
 | 16 | 日志位置 | files/log.txt | `MHGU_HOME/log.txt`（配置目录可写时）+ `files/mhgu_stderr.log` | 同等（双份） |
 | 17 | 存档备份 | 设置 [Save Backups] | runtime 自带，同一份代码 | 同等（未验） |
-| 18 | 联机（LDN/局域网） | Ryujinx LDN / 局域网房间 | runtime 自带 net/，需 `INTERNET` + 组播权限 | 未验 |
+| 18 | 联机（LDN/局域网） | Ryujinx LDN / 局域网房间 | runtime 自带 net/ + zstd；已声明 `INTERNET`/`GET_NETWORK_INFO`；组播/本地网络权限未加 | 未验 |
 
 ## 本轮已修的坑（供复验）
 

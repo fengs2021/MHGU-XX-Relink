@@ -2,6 +2,7 @@ import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { picker, fileIo as fs, fileUri, fileShare } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import mhgu from 'libmhgu.so';
 
 const DOMAIN: number = 0x4D4755;
@@ -72,6 +73,7 @@ struct Index {
     this.ctx = c;
     this.cfgDir = c.filesDir; // 配置目录默认在应用沙箱
     probe(c, 'Index.aboutToAppear filesDir=' + c.filesDir);
+    this.offerCrashLog(c);
     this.bootstrap();
   }
 
@@ -110,6 +112,33 @@ struct Index {
   }
 
   /* ---------- 启动恢复：上次的授权还在就直接进游戏页 ---------- */
+
+  // 上次运行被 runtime 的崩溃处理标记过（home/last-run-crashed，android_mark_crash 的 OHOS 版）：提示并可分享日志。
+  // Android 上是 LogActivity 的「Share log」；OHOS 这边没有系统分享实现可用，复制到剪贴板也能发给别人。
+  private offerCrashLog(c: common.UIAbilityContext): void {
+    const marker = c.filesDir + '/home/last-run-crashed';
+    try { if (!fs.accessSync(marker)) return; } catch (e) { return; }
+    try { fs.unlinkSync(marker); } catch (e) { /* ignore */ }
+    let log = '';
+    for (const name of ['mhgu_stderr.log', 'log.txt', 'mhgu_stderr.log']) {
+      try {
+        const p = name === 'log.txt' ? (c.filesDir + '/home/log.txt') : (c.filesDir + '/' + name);
+        const txt: string = fs.readTextSync(p);
+        log += '== ' + name + ' ==\n' + txt.slice(-3000) + '\n';
+      } catch (e) { /* next */ }
+    }
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, 'MHGU XX crash log\n' + log);
+      pasteboard.getSystemPasteboard().setData(data).then(() => {
+        probe(c, 'crash log copied to clipboard (' + log.length + ' chars)');
+      }).catch((e: Object) => probe(c, 'clipboard failed: ' + JSON.stringify(e)));
+    } catch (e) { probe(c, 'clipboard setup failed: ' + JSON.stringify(e)); }
+    AlertDialog.show({
+      title: '上次运行异常退出',
+      message: '日志尾部已复制到剪贴板，可粘贴发给作者反馈。文件在应用目录 mhgu_stderr.log / home/log.txt。',
+      confirm: { value: '好', action: () => {} },
+    });
+  }
 
   private async bootstrap(): Promise<void> {
     const ctx = this.ctx;

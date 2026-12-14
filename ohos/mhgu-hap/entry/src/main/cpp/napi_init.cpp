@@ -145,6 +145,24 @@ static napi_value PullError(napi_env env, napi_callback_info info) {
   return out;
 }
 
+// 前后台：ArkTS EntryAbility 的 onBackground/onForeground -> SDL 生命周期事件
+using AppFn = int (*)(int);
+static napi_value AppEvent(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1] = {nullptr};
+  int32_t state = 0;
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc >= 1) napi_get_value_int32(env, argv[0], &state);
+  int rc = -1;
+  if (g_core) {
+    auto fn = reinterpret_cast<AppFn>(dlsym(g_core, "mhgu_ohos_app"));
+    if (fn) rc = fn(state);
+  }
+  napi_value out = nullptr;
+  napi_create_int32(env, rc, &out);
+  return out;
+}
+
 static napi_value Start(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3] = {nullptr, nullptr, nullptr};
@@ -192,6 +210,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"setEnv", nullptr, SetEnv, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"touch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"key", nullptr, Key, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"appEvent", nullptr, AppEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"pullError", nullptr, PullError, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},

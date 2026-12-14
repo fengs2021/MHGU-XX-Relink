@@ -1,6 +1,7 @@
 import { UIAbility, AbilityConstant, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import mhgu from 'libmhgu.so';
 
 import { fileIo as fs } from '@kit.CoreFileKit';
 
@@ -14,6 +15,13 @@ function probe(dir: string, line: string): void {
 }
 
 export default class EntryAbility extends UIAbility {
+  // 前后台 -> SDL 生命周期事件（runtime 在 WILL_ENTER_BACKGROUND 重置触屏按键、停震动；Android 的 SDL Activity 同款）
+  onBackground(): void {
+    try { mhgu.appEvent(1); } catch (e) { /* core not loaded yet */ }
+  }
+  onForeground(): void {
+    try { mhgu.appEvent(0); } catch (e) { /* ignore */ }
+  }
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(0x4D4755, 'MHGUShell', 'PROBE EntryAbility onCreate');
     probe(this.context.filesDir, 'onCreate');
