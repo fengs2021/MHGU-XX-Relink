@@ -291,11 +291,11 @@ struct Geo {
     ImVec2 c;
     float r;
 };
-Geo place(const Layout &l, int i, float w, float h) {
+static Geo place_raw(const Layout &l, int i, float w, float h) {
     const Def &d = DEFS[i];
     if (i == C_DPAD || i == C_MINUS) {  // (the d-pad where the stick is, Minus where the map is)
         int at = i == C_DPAD ? C_STICK : C_MAP;
-        Geo g = place(l, at, w, h);
+        Geo g = place_raw(l, at, w, h);
         float r = d.r * l.scale[at] * h;
         if (i == C_DPAD) g.c.x = std::max(g.c.x, r * 1.08f), g.c.y = std::min(g.c.y, h - r * 1.08f);  // (larger than the
         return {g.c, r};                                                                               // stick: on the screen)
@@ -304,9 +304,9 @@ Geo place(const Layout &l, int i, float w, float h) {
         float r = d.r * l.scale[i] * h, in = r * (1 + BAND_T);
         return {ImVec2(w - l.x[i] * h - in, h - l.y[i] * h - in), r};
     }
-    if (i == C_MPILL) return place(l, C_ATTACK, w, h);  // (the thumb stays where the attacks are)
+    if (i == C_MPILL) return place_raw(l, C_ATTACK, w, h);  // (the thumb stays where the attacks are)
     if (i == C_FX || i == C_FY || i == C_ML || i == C_MR || i == C_MZL || i == C_MZR) {  // round the pill, where dodge and
-        Geo g = place(l, C_ATTACK, w, h);  // guard are in a hunt, and tabs above it, below the game's windows at the top right
+        Geo g = place_raw(l, C_ATTACK, w, h);  // guard are in a hunt, and tabs above it, below the game's windows at the top right
         float k = l.scale[C_ATTACK], r = d.r * k * h;
         int n = i == C_FX ? 0 : i == C_FY ? 1 : i == C_ML ? 2 : i == C_MR ? 3 : i == C_MZL ? 4 : 5;
         // (ZL a tab's width left of L; ZR right above R, as on the controller: ZL / ZR beyond L / R)
@@ -315,6 +315,15 @@ Geo place(const Layout &l, int i, float w, float h) {
         return {ImVec2(std::clamp(g.c.x + ox[n] * k * h, mx, w - mx), std::clamp(g.c.y + oy[n] * k * h, my, h - my)), r};
     }
     return {ImVec2(d.right ? w - l.x[i] * h : l.x[i] * h, h - l.y[i] * h), d.r * l.scale[i] * h};
+}
+
+// The place a control is drawn, hit and edited at: the layout's, then [Touch] Size over it and, left-handed, mirrored
+// across the screen's middle (x -> w - x, so the right hand's controls come to the left).
+Geo place(const Layout &l, int i, float w, float h) {
+    Geo g = place_raw(l, i, w, h);
+    g.r *= std::clamp(g_config.touch_size, 60, 160) / 100.0f;
+    if (g_config.touch_left) g.c.x = w - g.c.x;
+    return g;
 }
 
 // the d-pad's direction under a finger, from its centre: one at a time (a menu's cursor goes one way: a thumb between
@@ -894,6 +903,7 @@ extern "C" bool touch_event(const SDL_Event *e) {
             f->kind = F_STICK;
             Geo g = place(s.layout, C_STICK, s.w, s.h);
             s.stick_on = true, s.bx = g.c.x, s.by = g.c.y;
+            if (g_config.touch_float) s.bx = x, s.by = y;  // ([Touch] FloatingStick: the centre where the thumb lands)
             stick_to(s, x, y);
         } else {
             f->kind = F_CAMERA;
@@ -929,7 +939,8 @@ extern "C" bool touch_event(const SDL_Event *e) {
                 tap_due();
             }
         } else if (f->kind == F_CAMERA || (f->kind == F_BUTTON && f->ctl == C_RFIRE && f->moved && !f->done)) {
-            s.cam_dx += dx, s.cam_dy += dy, s.cam_ns = now;  // (a drag on the shot aims while it is held)
+            if (!g_config.touch_cam_right || f->kind != F_CAMERA || x >= s.w * .5f)  // ([Touch] CameraRightHalf)
+                s.cam_dx += dx, s.cam_dy += dy, s.cam_ns = now;  // (a drag on the shot aims while it is held)
         } else if (f->kind == F_STICK) stick_to(s, x, y);
         else if (f->kind == F_ITEM) {  // a swipe turns the bar, an item every so far; up or down with a gun: the ammo
             f->swipe += dx, f->swipe_y += dy;
@@ -1143,10 +1154,11 @@ extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, 
         float r = DEFS[C_STICK].r * s.layout.scale[C_STICK] * s.h;
         float dx = (s.kx - s.bx) / r, dy = -(s.ky - s.by) / r;  // (screen y is down, the stick's up)
         float m = sqrtf(dx * dx + dy * dy);
+        float dz = std::clamp(g_config.touch_deadzone, 0.0f, 0.4f);  // ([Touch] Deadzone)
         // a tiny dead zone (4%), and the first bit of tilt already past the game's own dead zone (about a quarter):
         // the hunter moves from the first millimetre, faster the farther; full at 90% of the rim
-        if (m > .04f) {
-            float o = .28f + .72f * std::min(1.0f, (m - .04f) / .86f), t = o / m;
+        if (m > dz) {
+            float o = .28f + .72f * std::min(1.0f, (m - dz) / std::max(.10f, .90f - dz)), t = o / m;
             *lx += (int)(dx * t * 32767), *ly += (int)(dy * t * 32767);
             moving = m > .3f;
         }

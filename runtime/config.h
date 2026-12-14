@@ -170,6 +170,11 @@ typedef struct {
     int touch_hud;            // [Touch] MoveHUD: the HUD moves out of the thumbs' way while they show (nvn/vulkan/exec.c)
     float touch_camera;       // [Touch] CameraSpeed: the camera's turn for a drag (1: about 90 degrees a screen height)
     float touch_opacity;      // [Touch] Opacity: of the controls, 20 .. 100 percent
+    int touch_size;           // [Touch] Size: the controls' size in percent, 60 .. 160
+    int touch_left;           // [Touch] LeftHanded: the controls mirrored onto the other hand
+    float touch_deadzone;     // [Touch] Deadzone: how far the stick's centre gives way, 0 .. 0.4
+    int touch_cam_right;      // [Touch] CameraRightHalf: only a drag on the right half turns the camera
+    int touch_float;          // [Touch] FloatingStick: the stick's centre taken where the thumb lands
     int touch_vibration;      // [Touch] Vibration: a short tick when a touch control is pressed (runtime/haptics.c)
     int phone_rumble;         // [Controls] PhoneRumble: the game's rumble on the phone's vibrator too (runtime/haptics.c)
     int lock_on;              // [Controls] LockOn: the camera stays on the monster, and with it a bow's or gun's shots (touch.cpp)

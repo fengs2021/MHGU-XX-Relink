@@ -129,6 +129,11 @@
     .touch_hud = 1,                                                                                 \
     .touch_camera = 1.0f,                                                                           \
     .touch_opacity = 80.0f,                                                                         \
+    .touch_size = 100,
+    .touch_left = 0,
+    .touch_deadzone = 0.04f,
+    .touch_cam_right = 0,
+    .touch_float = 0,
     .touch_vibration = 1,                                                                           \
     .touch_show = TOUCH_SHOW_DEFAULT,                                                               \
     /* [Mouse] */                                                                                   \
@@ -1165,6 +1170,11 @@ const ConfigSetting g_settings[] = {
     {"Touch", "CameraSpeed", SET_FLOAT, F(touch_camera), 0, 0.2f, 5.0f, NULL, NULL, false, ERR_VIEW},
     {"Touch", "Opacity", SET_FLOAT, F(touch_opacity), 0, 20.0f, 100.0f, NULL, NULL, false, ERR_VIEW},
     ON_OFF("Touch", "Vibration", touch_vibration, false),
+    {"Touch", "Size", SET_INT, F(touch_size), 0, 60, 160, NULL, NULL, false, ERR_MISC},
+    ON_OFF("Touch", "LeftHanded", touch_left, false),
+    {"Touch", "Deadzone", SET_FLOAT, F(touch_deadzone), 0, 0.0f, 0.4f, NULL, NULL, false, ERR_MISC},
+    ON_OFF("Touch", "CameraRightHalf", touch_cam_right, false),
+    ON_OFF("Touch", "FloatingStick", touch_float, false),
 #undef COMBO
     {"Mouse", "MouseSensitivity", SET_FLOAT, F(mouse_sensitivity), 0, 0.1f, 10.0f, NULL, NULL, false, ERR_VIEW},
     {"Mouse", "MouseSensitivityY", SET_FLOAT, F(mouse_sensitivity_y), 0, 0.1f, 10.0f, NULL, NULL, false, ERR_MOUSE},
