@@ -69,6 +69,44 @@ static napi_value SetHome(napi_env env, napi_callback_info info) {
   return undef;
 }
 
+// 调试/启动参数：ArkTS 侧把 MHGU_* 环境变量在 main 之前设好（runtime 读 getenv）
+static napi_value SetEnv(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2] = {nullptr, nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  char k[128] = {0}, v[1024] = {0};
+  if (argc >= 1) { size_t n = 0; napi_get_value_string_utf8(env, argv[0], k, sizeof(k), &n); }
+  if (argc >= 2) { size_t n = 0; napi_get_value_string_utf8(env, argv[1], v, sizeof(v), &n); }
+  if (k[0]) setenv(k, v, 1);
+  flog("[shell] env %s=%s\n", k, v);
+  napi_value undef = nullptr;
+  napi_get_undefined(env, &undef);
+  return undef;
+}
+
+// 触屏：ArkTS 的 XComponent onTouch -> runtime 的 SDL finger 事件（归一化坐标）
+using TouchFn = int (*)(int, int64_t, float, float);
+static napi_value Touch(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value argv[4] = {nullptr, nullptr, nullptr, nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  int32_t phase = 0;
+  int64_t id = 0;
+  double x = 0, y = 0;
+  if (argc >= 1) napi_get_value_int32(env, argv[0], &phase);
+  if (argc >= 2) napi_get_value_int64(env, argv[1], &id);
+  if (argc >= 3) napi_get_value_double(env, argv[2], &x);
+  if (argc >= 4) napi_get_value_double(env, argv[3], &y);
+  int rc = -2;
+  if (g_core != nullptr) {
+    auto fn = reinterpret_cast<TouchFn>(dlsym(g_core, "mhgu_ohos_touch"));
+    if (fn != nullptr) rc = fn(phase, id, (float)x, (float)y);
+  }
+  napi_value out = nullptr;
+  napi_create_int32(env, rc, &out);
+  return out;
+}
+
 static napi_value Start(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3] = {nullptr, nullptr, nullptr};
@@ -113,6 +151,8 @@ EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     {"setHome", nullptr, SetHome, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"setEnv", nullptr, SetEnv, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"touch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
   };

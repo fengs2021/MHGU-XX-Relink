@@ -35,7 +35,8 @@ IMGUI_VK     := -DVK_NO_PROTOTYPES
 IMGUI_VK_INC := -include runtime/nvn/vulkan/vk_globals.h
 
 # The host layer: linux.c is the implementation, ohos.c the app-package half (the Makefile picks platform/ohos.c).
-RT_SRC   += runtime/platform/linux.c runtime/platform/ohos_window.c
+RT_SRC   += runtime/platform/linux.c runtime/platform/ohos_window.c runtime/platform/ohos_input.c \
+            runtime/platform/ohos_pad.c runtime/platform/ohos_gamepad.c
 
 # ---- dependencies (prebuilt; ohos/scripts/deps.env is the audited source of truth) -------------------
 SDL3        := prebuilt

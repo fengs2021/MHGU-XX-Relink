@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dlfcn.h>
 #include <stdarg.h>
 
 static void flog(const char *fmt, ...) {
@@ -50,7 +51,26 @@ static void *run_main(void *arg) {
 }
 
 // 0 = started (or already running), <0 = no usable surface.
+// gamelib.c loads the game code from MHGU_GAME_LIB when set; on OHOS the library ships in the HAP's libs beside
+// this core, and the loader's search path for names is the framework's, not ours, so hand it the absolute path.
+static void set_gamelib_path(void) {
+    if (getenv("MHGU_GAME_LIB")) return;
+    Dl_info info;
+    if (!dladdr((void *)(uintptr_t)&set_gamelib_path, &info) || !info.dli_fname) return;
+    char path[1024];
+    snprintf(path, sizeof path, "%s", info.dli_fname);
+    char *slash = strrchr(path, '/');
+    if (!slash) return;
+    snprintf(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "libmhgugame.so");
+    setenv("MHGU_GAME_LIB", path, 1);
+    flog("[window] MHGU_GAME_LIB=%s\n", path);
+}
+
+void core_gamepad_register_monitors(void);  // (runtime/platform/ohos_gamepad.c)
+
 int mhgu_ohos_start(const char *surface_id, int w, int h) {
+    set_gamelib_path();
+    core_gamepad_register_monitors();  // GameControllerKit -> the SDL virtual pad (ohos_pad.c)
     uint64_t sid = surface_id ? strtoull(surface_id, NULL, 10) : 0;
     if (!sid) return -1;
     // One wrapper per surface: the driver keeps the pointer, so don't make a new one on a repeat call that returns

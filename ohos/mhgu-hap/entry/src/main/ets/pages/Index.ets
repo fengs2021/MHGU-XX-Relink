@@ -29,6 +29,9 @@ struct Index {
       const ctx = getContext(this) as common.UIAbilityContext;
       this.filesDir = ctx.filesDir;
       mhgu.setHome(this.filesDir);
+      // 调试：把设备上的 exefs 指给 runtime 先验证 gamelib 装载（正式版本改为 picker 选择）
+      mhgu.setEnv('MHGU_GAME_DIR', '/data/local/tmp/mhgu');
+      mhgu.setEnv('MHGU_ROMFS_ANY', '1');
       hilog.info(DOMAIN, TAG, 'filesDir=%{public}s', this.filesDir);
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'aboutToAppear: %{public}s', JSON.stringify(e));

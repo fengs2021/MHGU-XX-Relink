@@ -25,7 +25,7 @@ CXX      := clang++
 # too. x86-64-v3 (AVX2 + FMA) gave the game code 0.8% fewer instructions and no measurable speed-up on a Ryzen; the
 # game's float maths is scalar and fused multiply-adds are off (-ffp-contract=off). Android: the ABI's baseline
 # (arm64-v8a: ARMv8.0, x86_64: SSE4.2)
-GENARCH  ?= $(if $(ANDROID),,-march=x86-64-v2)
+GENARCH  ?= $(if $(filter linux windows,$(PLATFORM)),-march=x86-64-v2)
 # -O2: 3 copies of quest 101 sharing one core of the 9800X3D drew 298 fps in all against 248 at -O1 (two A/B pairs,
 # scratch-nonavx series_o2.sh); phones gain too, and the arm64 objects come out ~3 % smaller.
 # Guest loads are plain C reads (cpu.h LD32...): a guest spin-wait on a flag without a barrier could be hoisted out of
