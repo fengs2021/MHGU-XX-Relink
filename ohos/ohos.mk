@@ -29,10 +29,13 @@ UPDATER  :=
 OSFLAGS  := -DMHGU_OHOS=1
 GENFLAGS := $(GENFLAGS) -fPIC
 
-# The renderer's entry points are its own (runtime/nvn/vulkan/vk_globals.c), as on Android.
-VK_DEFS      := -DVK_NO_PROTOTYPES -include runtime/nvn/vulkan/vk_globals.h
-IMGUI_VK     := -DVK_NO_PROTOTYPES
-IMGUI_VK_INC := -include runtime/nvn/vulkan/vk_globals.h
+# Vulkan: OHOS calls libvulkan.so directly with the real prototypes (like the Linux build), not through the
+# VK_NO_PROTOTYPES function-pointer table (runtime/nvn/vulkan/vk_globals.c), which is Android's custom-driver route:
+# with that table the globals are exported by the core and another copy wins at load time, so resolve_all wrote into
+# a library that did not own them and the first call jumped into .bss.
+VK_DEFS      :=
+IMGUI_VK     :=
+IMGUI_VK_INC :=
 
 # The host layer: linux.c is the implementation, ohos.c the app-package half (the Makefile picks platform/ohos.c).
 RT_SRC   += runtime/platform/linux.c runtime/platform/ohos_window.c runtime/platform/ohos_input.c \
@@ -80,7 +83,7 @@ OHOS_SYS_LIBS := -L$(SYS_LIB) -lvulkan -lnative_window -lohaudio -lohgame_contro
                  -lnative_image -lpixelmap -limage_source -lrawfile.z -lhilog_ndk.z -lace_napi.z
 RPATH         := -Wl,-rpath,'$$ORIGIN'
 
-LDFLAGS  := -shared -fPIC -fuse-ld=lld -Wl,--no-undefined -Wl,-soname,libmhgucore.so $(PAGE16) \
+LDFLAGS  := -shared -fPIC -fuse-ld=lld -Wl,--no-undefined -Wl,-soname,libmhgucore.so -Wl,-z,norelro -Wl,-Bsymbolic \
             -Wl,--export-dynamic -Wl,--exclude-libs,ALL $(RPATH) \
             -Wl,--whole-archive $(FFMPEG_LIB)/libavformat.a $(FFMPEG_LIB)/libavcodec.a $(FFMPEG_LIB)/libavutil.a \
             -Wl,--no-whole-archive $(SHADERC_LIBS) $(ZLIB_LIB) $(ZSTD_LIBS) $(SDL_LIBS) $(OHOS_SYS_LIBS) -lz -ldl -lm -lpthread

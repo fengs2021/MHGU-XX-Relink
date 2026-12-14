@@ -68,7 +68,31 @@ static void set_gamelib_path(void) {
 
 void core_gamepad_register_monitors(void);  // (runtime/platform/ohos_gamepad.c)
 
+// The runtime logs to stderr (log.txt when the folder is writable, which a player-chosen folder need not be); an
+// app's stderr is dropped, so redirect it to a file the app always owns before main() starts: every FATAL, every
+// SDL error and any crash note is then on disk.
+static void redirect_stderr(void) {
+    if (getenv("MHGU_STDERR_LOG")) return;
+    const char *app = getenv("MHGU_APP_HOME");
+    char path[1100];
+    snprintf(path, sizeof path, "%s/mhgu_stderr.log", app && *app ? app : "/data/storage/el2/base/haps/entry/files");
+    if (freopen(path, "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    flog("[window] stderr -> %s\n", path);
+    {   // 一次性的 /proc/self/maps 摘要：核对 core 被装到哪、guest 窗口选中哪（调试完删）
+        FILE *m = fopen("/proc/self/maps", "r");
+        if (m) {
+            char line[256];
+            flog("[window] maps snapshot\n");
+            while (fgets(line, sizeof line, m)) {
+                if (strstr(line, "libmhgu") || strstr(line, "libvulkan") || strstr(line, "SDL")) flog("  %s", line);
+            }
+            fclose(m);
+        }
+    }
+}
+
 int mhgu_ohos_start(const char *surface_id, int w, int h) {
+    redirect_stderr();
     set_gamelib_path();
     core_gamepad_register_monitors();  // GameControllerKit -> the SDL virtual pad (ohos_pad.c)
     uint64_t sid = surface_id ? strtoull(surface_id, NULL, 10) : 0;
@@ -88,7 +112,15 @@ int mhgu_ohos_start(const char *surface_id, int w, int h) {
     SDL_OHOS_SetWindow(g_nw, w, h);
     if (!g_started) {
         g_started = 1;
-        if (pthread_create(&g_thread, NULL, run_main, NULL) != 0) { g_started = 0; return -3; }
+        // musl's default thread stack is 128 KiB: the runtime's own stack use (ImGui, the Vulkan driver's
+        // resolution, the game's boot) overruns it and the first deep call faults. The PC build asks for 256 MB
+        // (Makefile --stack); the same here, lazily backed.
+        pthread_attr_t a;
+        pthread_attr_init(&a);
+        pthread_attr_setstacksize(&a, 256u * 1024 * 1024);
+        int rc = pthread_create(&g_thread, &a, run_main, NULL);
+        pthread_attr_destroy(&a);
+        if (rc != 0) { g_started = 0; return -3; }
         pthread_detach(g_thread);
     }
     return 0;

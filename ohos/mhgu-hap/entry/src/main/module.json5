@@ -8,6 +8,20 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    // 文件夹选择：picker 的 URI 授权本身是临时的，persistPermission 需要这条（normal 级，装完即授予）。
+    // 直读游戏文件夹还要 READ_WRITE_DOWNLOAD_DIRECTORY（user_grant：首次选择文件夹时系统弹窗）。
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.FILE_ACCESS_PERSIST",
+        "reason": "$string:perm_file_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
+        "name": "ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY",
+        "reason": "$string:perm_file_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      }
+    ],
     "abilities": [
       {
         "name": "EntryAbility",

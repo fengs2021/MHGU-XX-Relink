@@ -2,6 +2,7 @@
 // See vk_globals.h (written by tools/vk_globals.py).
 #include "vk_globals.h"
 #include "vk_driver.h"
+#include <stdio.h>
 
 PFN_vkAcquireNextImageKHR vkAcquireNextImageKHR;
 PFN_vkAllocateCommandBuffers vkAllocateCommandBuffers;
@@ -149,7 +150,11 @@ static void *proc(VkInstance instance, VkDevice device, const char *name) {
     if (!f && vk_driver_system_gipa()) f = (void *)vk_driver_system_gipa()(instance, name);
     return f;
 }
+#ifdef MHGU_VK_TRACE
+#define R(n) do { fprintf(stderr, "[vk] %s var=%p\n", #n, (void *)&n); n = (PFN_##n) proc(instance, device, #n); } while (0)
+#else
 #define R(n) n = (PFN_##n) proc(instance, device, #n)
+#endif
 static void resolve_all(VkInstance instance, VkDevice device) {
     R(vkAcquireNextImageKHR);
     R(vkAllocateCommandBuffers);

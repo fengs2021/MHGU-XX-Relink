@@ -19,8 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__ANDROID__) || defined(__OHOS__)
+#include <dlfcn.h>                 // (OHOS: the platform Vulkan loader is libvulkan.so, loaded the same way)
+#endif
 #ifdef __ANDROID__
-#include <dlfcn.h>
 #include <vulkan/vulkan_android.h>
 #include "../../android_files.h"   // (android_home: the app's files folder, where the choice lives)
 #endif
@@ -32,13 +34,13 @@ static PFN_vkGetInstanceProcAddr driver_gipa;
 static PFN_vkGetInstanceProcAddr system_gipa;
 static VkInstance known_instance;
 static char chosen[1024];
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
 static void *system_handle;
 static bool armed;  // (this start wrote the guard's marker: driver_recovery.c)
 #endif
 
 static PFN_vkGetInstanceProcAddr load_gipa(void *handle) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
     PFN_vkGetInstanceProcAddr f = (PFN_vkGetInstanceProcAddr)dlsym(handle, "vkGetInstanceProcAddr");
     if (!f) f = (PFN_vkGetInstanceProcAddr)dlsym(handle, "vk_icdGetInstanceProcAddr");
     return f;
@@ -141,10 +143,13 @@ const char *vk_driver_name(void) { return vk_driver_custom() ? chosen : ""; }
 PFN_vkGetInstanceProcAddr vk_driver_gipa(void) { return driver_gipa; }
 
 PFN_vkGetInstanceProcAddr vk_driver_system_gipa(void) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
+    // OHOS: the platform's Vulkan loader is libvulkan.so, as on Android; without it every entry resolve_all stores
+    // stays NULL and the first call faults (SIGSEGV at 0). SDL makes the surface itself (VK_OHOS_surface).
     if (!system_gipa) {
         if (!system_handle) system_handle = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
         if (system_handle) system_gipa = load_gipa(system_handle);
+        if (!system_gipa) LOG("[vk] libvulkan.so: %s\n", dlerror());
     }
 #endif
     return system_gipa;
