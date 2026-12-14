@@ -15,6 +15,17 @@
 // - No console to keep or free: with stderr not a terminal nobody is watching, so the log goes to log.txt.
 // Android (bionic) uses this file too, with runtime/platform/android.c for the app's folder and its message box.
 #define _GNU_SOURCE
+// Mobile builds (Android's bionic, OHOS's musl) share the branches below: no X11 to report a crash through, the app's
+// own folder for everything, and the mprotect page tracking instead of userfaultfd write protection on the kernels
+// phones ship. runtime/platform/android.c and timing/runtime/platform/ohos.c provide the helpers (android_home,
+// android_load_env, android_first_start, android_unpack_assets, android_error_box, android_mark_crash).
+#ifndef MHGU_MOBILE
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
+#define MHGU_MOBILE 1
+#else
+#define MHGU_MOBILE 0
+#endif
+#endif
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -59,7 +70,7 @@
 #endif
 #endif
 
-#ifdef __ANDROID__
+#if MHGU_MOBILE
 const char *android_home(void);  // runtime/platform/android.c
 void android_load_env(void);
 void android_first_start(void);
@@ -93,7 +104,7 @@ static int ctx_write(const ucontext_t *c) { return (c->uc_mcontext.gregs[REG_ERR
 static uint64_t ctx_pc(const ucontext_t *c) { return c->uc_mcontext.pc; }
 static uint64_t ctx_sp(const ucontext_t *c) { return c->uc_mcontext.sp; }
 static int ctx_write(const ucontext_t *c) {  // (the data abort's ESR, in the records after the registers: bit 6 WnR)
-    const uint8_t *p = c->uc_mcontext.__reserved, *end = p + sizeof c->uc_mcontext.__reserved;
+    const uint8_t *p = (const uint8_t *)c->uc_mcontext.__reserved, *end = p + sizeof c->uc_mcontext.__reserved;
     while (p + sizeof(struct _aarch64_ctx) <= end) {
         const struct _aarch64_ctx *h = (const struct _aarch64_ctx *)p;
         if (!h->magic || h->size < sizeof *h) break;
@@ -212,7 +223,7 @@ static void ww_init(void) {
     }
 #endif
     if (!(have & UFFD_FEATURE_PAGEFAULT_FLAG_WP)) { g_ww = -4; return; }
-#ifdef __ANDROID__
+#if MHGU_MOBILE
     // Android: not the synchronous way unless asked for (MHGU_WRITE_WATCH=sync / sync-old): the mprotect tracking below
     // instead. 0.21.0 on a Mali-G57 MC2 phone (Vulkan 1.1, a kernel before 6.4: "chunks backed whole") drew the Main
     // Menu's lower half as a UI texture sheet, some players only: a quad drawn with old vertex data, which the vertex
@@ -256,7 +267,7 @@ static bool chunk_back(uint64_t base) {
     return true;
 }
 
-#if defined(__ANDROID__) && defined(HAVE_UFFD_WP)
+#if MHGU_MOBILE && defined(HAVE_UFFD_WP)
 // Android: env.txt (MHGU_NO_WRITE_WATCH...) is only read in plat_init, so the tracking starts there, and the chunks
 // already backed by then are registered now (filled first where untouched pages can't be protected). No guest code
 // runs yet; a chunk backed meanwhile registers itself (twice is harmless).
@@ -692,7 +703,7 @@ bool plat_reserve_guest(uint64_t base, uint64_t size) {
     if (p != (void *)(uintptr_t)base) return false;
     g_lo = base;
     g_hi = base + size;
-#ifndef __ANDROID__
+#if !MHGU_MOBILE
     ww_init();  // (Android: ww_start_late, in plat_init)
     wt_decide();
 #endif
@@ -893,7 +904,7 @@ void plat_init(void) {
     // send() on a dropped Local Play connection gives EPIPE here instead of killing the process: Windows reports
     // WSAEPIPE to the caller, which is what nn::socket expects.
     signal(SIGPIPE, SIG_IGN);
-#ifdef __ANDROID__
+#if MHGU_MOBILE
     // Android starts apps with umask 077: folders made here (save, mods, cheats...) would be the app's alone, and
     // nothing could put files in them over USB or adb (group ext_data_rw: the files folder's)
     umask(007);
@@ -939,7 +950,7 @@ static bool g_own_log;
 void plat_standalone(void) {
     char exe[PATH_MAX];
     const char *home = getenv("MHGU_HOME");
-#ifdef __ANDROID__
+#if MHGU_MOBILE
     if (!home || !*home) home = android_home();
 #endif
     if (home && *home) {
@@ -949,7 +960,7 @@ void plat_standalone(void) {
         char *s = strrchr(exe, '/');
         if (s) { *s = 0; if (chdir(exe) != 0) { /* the folder we are in will do */ } }
     }
-#ifdef __ANDROID__
+#if MHGU_MOBILE
     android_unpack_assets();  // (pipelines.list and bonus/system, which a PC release has beside the exe)
 #endif
     if (!isatty(STDERR_FILENO)) {
@@ -971,7 +982,7 @@ static bool mkdir_p(const char *path) {
 }
 
 bool plat_user_dir(char *buf, size_t size) {
-#ifdef __ANDROID__
+#if MHGU_MOBILE
     snprintf(buf, size, "%s", android_home());  // (one folder for everything: the app's own)
     return true;
 #endif
@@ -1055,7 +1066,7 @@ bool plat_list_dir(const char *dir, PlatListFn fn, void *arg) {
 
 void plat_error_box(const char *msg) {
     rt_log("\n*** %s\n", msg);
-#ifdef __ANDROID__
+#if MHGU_MOBILE
     android_error_box(msg);
     return;
 #endif
@@ -1094,7 +1105,7 @@ void plat_error_box(const char *msg) {
 // "X Error of failed request" and exits the process. SDL already copes with the request failing (no device info:
 // the event is dropped), so that one error is let through; every other X error still goes to the handler before.
 // libX11 is SDL's own copy (it opens it at run time): RTLD_NOLOAD, nothing is loaded that SDL didn't.
-#ifndef __ANDROID__
+#if !MHGU_MOBILE
 typedef struct {  // (Xlib's XErrorEvent)
     int type;
     void *display;
@@ -1119,7 +1130,7 @@ static int x11_error(void *display, XErrorEvent_ *e) {
 #endif
 
 void plat_x11_display(void *display) {
-#ifndef __ANDROID__
+#if !MHGU_MOBILE
     static bool done;
     if (!display || done) return;
     done = true;
@@ -1138,7 +1149,7 @@ void plat_x11_display(void *display) {
 }
 
 void plat_fatal_notice(void) {
-#ifdef __ANDROID__
+#if MHGU_MOBILE
     android_mark_crash();
 #endif
     if (g_own_log)
@@ -1205,7 +1216,7 @@ static void fault_handler(int sig, siginfo_t *si, void *uc) {
 #else
     if (plat_committed(sp, &end) && end - sp >= 8) lr = *(const uint64_t *)(uintptr_t)sp;
 #endif
-#ifndef __ANDROID__
+#if !MHGU_MOBILE
     // In the loader while it opens the game code: a page of the file it couldn't read (cut short after the check in
     // gamelib.c, or a read error from the drive: an SD card). The player is told that, not sent to a crash log.
     extern const char *volatile g_gamelib_loading;  // (runtime/gamelib.c)

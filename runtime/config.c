@@ -129,13 +129,13 @@
     .touch_hud = 1,                                                                                 \
     .touch_camera = 1.0f,                                                                           \
     .touch_opacity = 80.0f,                                                                         \
-    .touch_size = 100,
-    .touch_left = 0,
-    .touch_deadzone = 0.04f,
-    .touch_cam_right = 0,
-    .touch_float = 0,
-    .touch_dpad_menus = 0,
-    .touch_stick_run = 1,
+    .touch_size = 100, \
+    .touch_left = 0, \
+    .touch_deadzone = 0.04f, \
+    .touch_cam_right = 0, \
+    .touch_float = 0, \
+    .touch_dpad_menus = 0, \
+    .touch_stick_run = 1, \
     .touch_vibration = 1,                                                                           \
     .touch_show = TOUCH_SHOW_DEFAULT,                                                               \
     /* [Mouse] */                                                                                   \

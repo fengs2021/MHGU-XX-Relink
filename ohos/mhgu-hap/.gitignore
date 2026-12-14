@@ -1,0 +1,12 @@
+# libmhgucore.so / libmhgu.so / libc++_shared.so 由 ohos/scripts 的构建脚本投放，不进 git。
+entry/libs/**/*.so
+!entry/libs/**/.gitkeep
+
+# hvigor / ohpm 产物
+.hvigor/
+.cxx/
+build/
+oh_modules/
+entry/oh_modules/
+node_modules/
+local.properties

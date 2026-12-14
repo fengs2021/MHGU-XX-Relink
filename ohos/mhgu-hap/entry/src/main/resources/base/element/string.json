@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "entry_name", "value": "MHGU XX" },
+    { "name": "module_desc", "value": "MHGU XX Relink 原生重编译壳" },
+    { "name": "ability_desc", "value": "MHGU XX Relink 原生重编译壳" }
+  ]
+}

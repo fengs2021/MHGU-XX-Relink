@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "MHGU XX Relink OHOS entry",
+  "modelVersion": "26.0.0",
+  "dependencies": {
+    "libmhgu.so": "file:./src/main/cpp/types/libmhgu"
+  }
+}
