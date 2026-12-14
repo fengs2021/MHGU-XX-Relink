@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { picker, fileIo as fs, fileUri, fileShare } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -59,11 +59,23 @@ struct Index {
     this.ctx = c;
     this.cfgDir = c.filesDir; // 配置目录默认在应用沙箱
     probe(c, 'Index.aboutToAppear filesDir=' + c.filesDir);
+    // picker 只给 URI 授权；native 直读所选真实路径还需要这条 user_grant（Android 的「All files access」对应物）。
+    // 不要就不弹窗：装好后第一次进 launcher 要一次，拒绝则只能读沙箱。
+    try {
+      const at = abilityAccessCtrl.createAtManager();
+      const perms: Permissions[] = ['ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY'];
+      at.requestPermissionsFromUser(c, perms).then((r) => {
+        probe(c, 'perm result=' + JSON.stringify(r.authResults));
+      }).catch((e: Object) => probe(c, 'perm request failed: ' + JSON.stringify(e)));
+    } catch (e) {
+      probe(c, 'perm setup failed: ' + JSON.stringify(e));
+    }
     this.bootstrap();
   }
 
   aboutToDisappear(): void {
-    this.halt('aboutToDisappear');
+    // 只是切后台/弹系统窗时不要停：Android 的 SDL Activity 在这些情况下只 pause。真正退出走返回键。
+    probe(this.ctx, 'Index.aboutToDisappear (runtime kept)');
   }
 
   onBackPress(): boolean {
@@ -260,12 +272,28 @@ struct Index {
       if (ctx) mhgu.setEnv('MHGU_APP_HOME', ctx.filesDir);  // native 的 stderr 日志固定落在沙箱 files
       mhgu.setHome(this.cfgDir);
       mhgu.setEnv('MHGU_GAME_DIR', this.gameDir);
+      mhgu.setEnv('MHGU_SAVE_DIR', this.saveDirFor(this.cfgDir));
       probe(this.ctx, 'setHome=' + this.cfgDir + ' MHGU_GAME_DIR=' + this.gameDir);
       hilog.info(DOMAIN, TAG, 'home=%{public}s game=%{public}s', this.cfgDir, this.gameDir);
     } catch (e) {
       this.startError = '设置启动参数失败: ' + this.err(e);
       hilog.error(DOMAIN, TAG, 'setHome/setEnv failed: %{public}s', this.err(e));
     }
+  }
+
+  // 存档目录：runtime 的 fs 在 <MHGU_SAVE_DIR>/save_0 挂载存档。Android 默认是 <files>/save，
+  // 旧版 Relink 的配置文件夹用 <cfg>/Saves；两种都认（有 save_0 的那个优先），玩家不用手动搬。
+  private saveDirFor(cfg: string): string {
+    const cands: string[] = [cfg + '/saves', cfg + '/Saves', cfg + '/save', cfg];
+    for (const d of cands) {
+      try {
+        if (fs.accessSync(d + '/save_0') || fs.accessSync(d)) {
+          if (fs.accessSync(d + '/save_0')) { probe(this.ctx, 'save dir = ' + d); return d; }
+        }
+      } catch (e) { /* next */ }
+    }
+    probe(this.ctx, 'save dir = ' + cfg + '/save (default)');
+    return cfg + '/save';
   }
 
   private async primary(): Promise<void> {
