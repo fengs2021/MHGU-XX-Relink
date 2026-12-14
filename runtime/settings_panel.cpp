@@ -40,10 +40,14 @@
 extern "C" const char *plat_utf8_path(const char *path, char *buf, size_t size);  // (runtime/platform.h)
 
 
-#if defined(__ANDROID__) || defined(MHGU_CLOUD_WINDOWS)
+#if defined(__ANDROID__) || defined(MHGU_CLOUD_WINDOWS) || defined(MHGU_OHOS)
 extern "C" const char *g_save_dir;
 #ifdef __ANDROID__
 #include <jni.h>
+#elif defined(MHGU_OHOS)
+// OHOS: the ArkTS shell owns the cloud panel (as Android's Java CloudActivity does). Ask it through the action channel
+// (ui.c exposes the path via a native getter), the shell polls it and opens the page on its UI thread.
+extern "C" void ohos_cloud_request(const char *save_path);
 #else
 #include "cloud_panel.h"
 #endif
@@ -52,6 +56,10 @@ static void open_cloud() {
     if (!folder || !*folder) folder = g_save_dir;
     if (!folder || !*folder) return;
     std::string save = std::string(folder) + "/save_0/system";
+#ifdef MHGU_OHOS
+    ohos_cloud_request(save.c_str());
+    return;
+#endif
 #ifdef __ANDROID__
     auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     if (!env || env->PushLocalFrame(8) < 0) return;
@@ -2773,7 +2781,7 @@ std::vector<Row> main_rows() {
     Config &c = s.draft;
     switch (s.page) {
     case 0:
-#if defined(__ANDROID__) || defined(MHGU_CLOUD_WINDOWS)
+#if defined(__ANDROID__) || defined(MHGU_CLOUD_WINDOWS) || defined(MHGU_OHOS)
         action(r, "cloud.open", "MHGU CLOUD", []() { open_cloud(); });
 #endif
         add_choice(

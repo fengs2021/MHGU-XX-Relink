@@ -503,7 +503,8 @@ static std::string beside_program(const char *name) {
 // so the Language list's 中文 and 한국어 show in every language. On Android it is in the APK's assets (android/apk.mk):
 // the name alone, which font_file finds there. ("": not there)
 static std::string release_font(const char *name) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
+    // OHOS: the same relative name, from the working directory (the launcher puts the font in MHGU_HOME).
     SDL_IOStream *io = SDL_IOFromFile(name, "rb");  // (a relative path: the APK's assets)
     if (io) SDL_CloseIO(io);
     return io ? std::string(name) : std::string();

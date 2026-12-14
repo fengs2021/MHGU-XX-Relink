@@ -163,6 +163,57 @@ static napi_value AppEvent(napi_env env, napi_callback_info info) {
   return out;
 }
 
+// 设置面板的 "MHGU CLOUD" 行 -> native 置标志 -> ArkTS 轮询打开独立云面板页
+using CloudFn = const char *(*)();
+static napi_value TakeCloud(napi_env env, napi_callback_info info) {
+  (void)info;
+  const char *p = nullptr;
+  if (g_core) {
+    auto fn = reinterpret_cast<CloudFn>(dlsym(g_core, "mhgu_take_cloud_request"));
+    if (fn) p = fn();
+  }
+  napi_value out = nullptr;
+  napi_create_string_utf8(env, p ? p : "", NAPI_AUTO_LENGTH, &out);
+  return out;
+}
+
+// 全屏触控设置面板读写 mhgurecomp.ini（与 runtime config_load 同一份文件）
+using IniGetFn = int (*)(const char *, const char *, char *, size_t);
+using IniSetFn = int (*)(const char *, const char *, const char *);
+static napi_value IniGet(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2] = {nullptr, nullptr};
+  char sec[128] = {0}, key[128] = {0}, val[2048] = {0};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc >= 1) { size_t n = 0; napi_get_value_string_utf8(env, argv[0], sec, sizeof(sec), &n); }
+  if (argc >= 2) { size_t n = 0; napi_get_value_string_utf8(env, argv[1], key, sizeof(key), &n); }
+  int rc = -1;
+  if (g_core) {
+    auto fn = reinterpret_cast<IniGetFn>(dlsym(g_core, "mhgu_ohos_ini_get"));
+    if (fn) rc = fn(sec, key, val, sizeof(val));
+  }
+  napi_value out = nullptr;
+  napi_create_string_utf8(env, rc == 0 ? val : "", NAPI_AUTO_LENGTH, &out);
+  return out;
+}
+static napi_value IniSet(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3] = {nullptr, nullptr, nullptr};
+  char sec[128] = {0}, key[128] = {0}, val[2048] = {0};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc >= 1) { size_t n = 0; napi_get_value_string_utf8(env, argv[0], sec, sizeof(sec), &n); }
+  if (argc >= 2) { size_t n = 0; napi_get_value_string_utf8(env, argv[1], key, sizeof(key), &n); }
+  if (argc >= 3) { size_t n = 0; napi_get_value_string_utf8(env, argv[2], val, sizeof(val), &n); }
+  int rc = -1;
+  if (g_core) {
+    auto fn = reinterpret_cast<IniSetFn>(dlsym(g_core, "mhgu_ohos_ini_set"));
+    if (fn) rc = fn(sec, key, val);
+  }
+  napi_value out = nullptr;
+  napi_create_int32(env, rc, &out);
+  return out;
+}
+
 static napi_value Start(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3] = {nullptr, nullptr, nullptr};
@@ -211,6 +262,9 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"touch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"key", nullptr, Key, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"appEvent", nullptr, AppEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"takeCloudRequest", nullptr, TakeCloud, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"iniGet", nullptr, IniGet, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"iniSet", nullptr, IniSet, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"pullError", nullptr, PullError, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},

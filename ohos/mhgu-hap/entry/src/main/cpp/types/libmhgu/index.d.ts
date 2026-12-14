@@ -6,3 +6,6 @@ export const touch: (phase: number, id: number, x: number, y: number) => number;
 export const key: (scancode: number, keycode: number, down: number) => number;
 export const pullError: () => string;
 export const appEvent: (state: number) => number;
+export const takeCloudRequest: () => string;
+export const iniGet: (section: string, key: string) => string;
+export const iniSet: (section: string, key: string, value: string) => number;

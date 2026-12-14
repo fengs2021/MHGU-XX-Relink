@@ -6,8 +6,11 @@
 // runtime's own scaling (window size, safe areas) stays the single place that decides where a control is.
 #define _GNU_SOURCE
 #include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 // phase: 0 down, 1 motion, 2 up, 3 canceled (the shell's TouchType order).
@@ -59,4 +62,114 @@ int mhgu_ohos_app(int state) {
     e.type = state ? SDL_EVENT_DID_ENTER_BACKGROUND : SDL_EVENT_DID_ENTER_FOREGROUND;
     if (!SDL_PushEvent(&e)) rc = -1;
     return rc;
+}
+
+// The settings panel's "MHGU CLOUD" row asks the shell to open its cloud page. Store the save path; ArkTS polls
+// mhgu.takeCloudRequest() and navigates. (Android does the same through JNI's openCloud().)
+#include <stdatomic.h>
+static char g_cloud_path[1024];
+static _Atomic int g_cloud_req;
+void ohos_cloud_request(const char *save_path) {
+    snprintf(g_cloud_path, sizeof g_cloud_path, "%s", save_path ? save_path : "");
+    atomic_store(&g_cloud_req, 1);
+}
+const char *mhgu_take_cloud_request(void) {
+    if (!atomic_exchange(&g_cloud_req, 0)) return NULL;
+    return g_cloud_path;
+}
+
+// Read/write one key in mhgurecomp.ini (section/key). ArkTS's full-screen settings panel edits the same file the
+// runtime's config_load() reads. The game must be restarted for boot settings; the panel says so.
+#include <ctype.h>
+static void ini_path(char *out, size_t n) {
+    const char *home = getenv("MHGU_HOME");
+    snprintf(out, n, "%s/mhgurecomp.ini", home && *home ? home : ".");
+}
+
+int mhgu_ohos_ini_get(const char *section, const char *key, char *out, size_t n) {
+    char path[1100];
+    ini_path(path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char line[512];
+    bool in = false;
+    int found = -1;
+    while (fgets(line, sizeof line, f)) {
+        char *p = line;
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (*p == '[') {
+            char *e = strchr(p, ']');
+            if (e) { *e = 0; in = !strcmp(p + 1, section); }
+            continue;
+        }
+        if (!in || *p == ';' || *p == '#') continue;
+        char *eq = strchr(p, '=');
+        if (!eq) continue;
+        *eq = 0;
+        char *ke = eq;
+        while (ke > p && isspace((unsigned char)ke[-1])) ke--;
+        *ke = 0;
+        if (strcmp(p, key)) continue;
+        char *v = eq + 1;
+        while (*v && isspace((unsigned char)*v)) v++;
+        char *ve = v + strlen(v);
+        while (ve > v && (isspace((unsigned char)ve[-1]) || ve[-1] == '\r')) ve--;
+        *ve = 0;
+        snprintf(out, n, "%s", v);
+        found = 0;
+        break;
+    }
+    fclose(f);
+    return found;
+}
+
+// Replace (or append) section/key=value in the ini; a full rewrite via a temp file.
+int mhgu_ohos_ini_set(const char *section, const char *key, const char *value) {
+    char path[1100], tmp[1110];
+    ini_path(path, sizeof path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(path, "r");
+    FILE *o = fopen(tmp, "w");
+    if (!o) { if (f) fclose(f); return -1; }
+    if (f) {
+        char line[512];
+        bool in = false, done = false;
+        char sect[128] = {0};
+        while (fgets(line, sizeof line, f)) {
+            char *p = line;
+            while (*p && isspace((unsigned char)*p)) p++;
+            if (*p == '[') {
+                char *e = strchr(p, ']');
+                if (e) {
+                    *e = 0;
+                    snprintf(sect, sizeof sect, "%s", p + 1);
+                    in = !strcmp(sect, section);
+                }
+                fputs(line, o);
+                continue;
+            }
+            if (in && !done && *p != ';' && *p != '#') {
+                char *eq = strchr(p, '=');
+                if (eq) {
+                    *eq = 0;
+                    char *ke = eq;
+                    while (ke > p && isspace((unsigned char)ke[-1])) ke--;
+                    *ke = 0;
+                    if (!strcmp(p, key)) {
+                        fprintf(o, "%s = %s\n", key, value);
+                        done = true;
+                        continue;
+                    }
+                }
+            }
+            fputs(line, o);
+        }
+        fclose(f);
+        if (!done) fprintf(o, "%s = %s\n", key, value);
+    } else {
+        fprintf(o, "[%s]\n%s = %s\n", section, key, value);
+    }
+    fclose(o);
+    if (rename(tmp, path) != 0) { remove(tmp); return -2; }
+    return 0;
 }
