@@ -67,6 +67,7 @@ static void set_gamelib_path(void) {
 }
 
 void core_gamepad_register_monitors(void);  // (runtime/platform/ohos_gamepad.c)
+void ohos_ime_start(void);                  // (runtime/platform/ohos_ime.c)
 
 // The runtime logs to stderr (log.txt when the folder is writable, which a player-chosen folder need not be); an
 // app's stderr is dropped, so redirect it to a file the app always owns before main() starts: every FATAL, every
@@ -94,6 +95,7 @@ static void redirect_stderr(void) {
 int mhgu_ohos_start(const char *surface_id, int w, int h) {
     redirect_stderr();
     set_gamelib_path();
+    ohos_ime_start();  // system keyboard while the game asks for text (ohos_ime.c)
     core_gamepad_register_monitors();  // GameControllerKit -> the SDL virtual pad (ohos_pad.c)
     uint64_t sid = surface_id ? strtoull(surface_id, NULL, 10) : 0;
     if (!sid) return -1;

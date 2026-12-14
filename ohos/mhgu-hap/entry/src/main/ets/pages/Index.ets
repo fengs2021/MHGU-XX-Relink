@@ -14,6 +14,19 @@ const K_GAME_URI: string = 'game_uri';
 const K_CFG_DIR: string = 'config_dir';
 const K_CFG_URI: string = 'config_uri';
 
+function mkdirs(path: string): void {
+  try {
+    if (fs.accessSync(path)) return;
+    const parts = path.split('/');
+    let cur = '';
+    for (const p of parts) {
+      if (p.length === 0) { cur = '/'; continue; }
+      cur = cur === '' ? p : (cur === '/' ? '/' + p : cur + '/' + p);
+      try { if (!fs.accessSync(cur)) fs.mkdirSync(cur); } catch (e) { /* keep going */ }
+    }
+  } catch (e) { /* best effort */ }
+}
+
 function probe(ctx: Object | null, line: string): void {
   if (ctx === null) return;
   try {
@@ -59,17 +72,6 @@ struct Index {
     this.ctx = c;
     this.cfgDir = c.filesDir; // 配置目录默认在应用沙箱
     probe(c, 'Index.aboutToAppear filesDir=' + c.filesDir);
-    // picker 只给 URI 授权；native 直读所选真实路径还需要这条 user_grant（Android 的「All files access」对应物）。
-    // 不要就不弹窗：装好后第一次进 launcher 要一次，拒绝则只能读沙箱。
-    try {
-      const at = abilityAccessCtrl.createAtManager();
-      const perms: Permissions[] = ['ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY'];
-      at.requestPermissionsFromUser(c, perms).then((r) => {
-        probe(c, 'perm result=' + JSON.stringify(r.authResults));
-      }).catch((e: Object) => probe(c, 'perm request failed: ' + JSON.stringify(e)));
-    } catch (e) {
-      probe(c, 'perm setup failed: ' + JSON.stringify(e));
-    }
     this.bootstrap();
   }
 
@@ -79,11 +81,17 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    // Android 的返回键：游戏里 = Escape（关设置面板/取消）。不在游戏页时才交回系统退出。
+    if (this.playing) {
+      try { mhgu.key(41, 27, 1); mhgu.key(41, 27, 0); } catch (e) { /* ignore */ }
+      return true;
+    }
     this.halt('backPress');
-    return false; // 交回系统：默认退出 Ability
+    return false;
   }
 
   private halt(why: string): void {
+    if (this.errTimer >= 0) { clearInterval(this.errTimer); this.errTimer = -1; }
     this.startedSid = '';
     try {
       mhgu.stop();
@@ -133,6 +141,7 @@ struct Index {
         return;
       }
       probe(ctx, 'restore: 授权有效，直接进入游戏');
+      this.ensureFilePerm();  // 恢复路径也要申请：重装后这条权限会被收回
       this.beginPlay();
     } catch (e) {
       probe(ctx, 'restore failed: ' + this.err(e));
@@ -270,11 +279,17 @@ struct Index {
     try {
       const ctx = this.ctx;
       if (ctx) mhgu.setEnv('MHGU_APP_HOME', ctx.filesDir);  // native 的 stderr 日志固定落在沙箱 files
-      mhgu.setHome(this.cfgDir);
+      // 配置/存档放沙箱：READ_WRITE_DOWNLOAD_DIRECTORY 在这版 OS 已不可授予（authResults=2 / 设置引导
+      // 12100012），native 写不了玩家选的 Download 文件夹（picker 授权只管 ArkTS 的 fileIo）。
+      // 与 Android 默认一致：files 目录。下面把所选文件夹里的存档导入沙箱。
+      const home = ctx ? ctx.filesDir + '/home' : this.cfgDir;
+      this.importSaves(this.cfgDir, home);
+      mhgu.setHome(home);
       mhgu.setEnv('MHGU_GAME_DIR', this.gameDir);
-      mhgu.setEnv('MHGU_SAVE_DIR', this.saveDirFor(this.cfgDir));
-      probe(this.ctx, 'setHome=' + this.cfgDir + ' MHGU_GAME_DIR=' + this.gameDir);
-      hilog.info(DOMAIN, TAG, 'home=%{public}s game=%{public}s', this.cfgDir, this.gameDir);
+      this.errTimer = setInterval(() => this.pollError(), 1500);
+      mhgu.setEnv('MHGU_SAVE_DIR', home + '/saves');
+      probe(this.ctx, 'setHome=' + home + ' MHGU_GAME_DIR=' + this.gameDir);
+      hilog.info(DOMAIN, TAG, 'home=%{public}s game=%{public}s', home, this.gameDir);
     } catch (e) {
       this.startError = '设置启动参数失败: ' + this.err(e);
       hilog.error(DOMAIN, TAG, 'setHome/setEnv failed: %{public}s', this.err(e));
@@ -283,6 +298,34 @@ struct Index {
 
   // 存档目录：runtime 的 fs 在 <MHGU_SAVE_DIR>/save_0 挂载存档。Android 默认是 <files>/save，
   // 旧版 Relink 的配置文件夹用 <cfg>/Saves；两种都认（有 save_0 的那个优先），玩家不用手动搬。
+
+  // 把所选配置文件夹里的存档（saves/ Saves/ save/ 或自身下的 save_0）导入沙箱 home/saves/save_0。
+  private importSaves(src: string, home: string): void {
+    try {
+      const dst = home + '/saves/save_0';
+      mkdirs(dst);
+      const cands: string[] = [src + '/saves/save_0', src + '/Saves/save_0', src + '/save/save_0', src + '/save_0'];
+      for (const c of cands) {
+        try {
+          const names: string[] = fs.listFileSync(c);
+          let n = 0;
+          for (const name of names) {
+            const from = c + '/' + name, to = dst + '/' + name;
+            try {
+              if (fs.accessSync(to)) continue;
+              fs.copyFileSync(from, to);
+              n++;
+            } catch (e) { /* skip one */ }
+          }
+          probe(this.ctx, 'importSaves ' + c + ' -> ' + dst + ' (' + n + ' files)');
+          if (n > 0) break;
+        } catch (e) { /* not there */ }
+      }
+    } catch (e) {
+      probe(this.ctx, 'importSaves failed: ' + JSON.stringify(e));
+    }
+  }
+
   private saveDirFor(cfg: string): string {
     const cands: string[] = [cfg + '/saves', cfg + '/Saves', cfg + '/save', cfg];
     for (const d of cands) {
@@ -294,6 +337,56 @@ struct Index {
     }
     probe(this.ctx, 'save dir = ' + cfg + '/save (default)');
     return cfg + '/save';
+  }
+
+  // native 的 plat_error_box -> files/last_error.txt（Android 上是 AlertDialog）；取走后弹对话框
+  private errTimer: number = -1;
+  private pollError(): void {
+    try {
+      const msg: string = mhgu.pullError();
+      if (msg.length === 0) return;
+      AlertDialog.show({
+        title: 'MHGU XX',
+        message: msg,
+        confirm: { value: '好', action: () => {} },
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+
+  // picker 的 URI 授权不等于 native 的 POSIX 读写：这条 user_grant（Android「All files access」对应物）必须在
+  // 前台用户手势里申请，系统才会弹窗。注意：值 0 = 已授予；2 = 未确定（未弹或拒弹）。
+  @State filePerm: boolean = false;
+  private async ensureFilePerm(force: boolean = false): Promise<boolean> {
+    try {
+      const ctx = this.ctx;
+      if (ctx === null) return false;
+      const at = abilityAccessCtrl.createAtManager();
+      const perms: Permissions[] = ['ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY'];
+      const tok = ctx.applicationInfo.accessTokenId;
+      let granted: boolean = false;
+      try { granted = at.checkAccessTokenSync(tok, perms[0]) === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED; } catch (e) {}
+      if (!granted || force) {
+        const r = await at.requestPermissionsFromUser(ctx, perms);
+        granted = r.authResults.length > 0 && r.authResults[0] === 0;
+        probe(ctx, 'perm request authResults=' + JSON.stringify(r.authResults) + ' granted=' + granted);
+        if (!granted) {
+          // 这条权限在系统里是「受限/需引导」类：requestPermissionsFromUser 返回 2（未确定）不弹窗，要走设置引导弹窗
+          try {
+            const rs = await at.requestPermissionOnSetting(ctx, perms);
+            granted = rs.length > 0 && rs[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+            probe(ctx, 'perm onSetting=' + JSON.stringify(rs) + ' granted=' + granted);
+          } catch (e2) {
+            probe(ctx, 'perm onSetting failed: ' + JSON.stringify(e2));
+          }
+        }
+      }
+      this.filePerm = granted;
+      return granted;
+    } catch (e) {
+      probe(this.ctx, 'perm failed: ' + JSON.stringify(e));
+      return false;
+    }
   }
 
   private async primary(): Promise<void> {
@@ -309,6 +402,7 @@ struct Index {
       probe(this.ctx, 'primary: 授权失效，回到选择页');
       return;
     }
+    this.ensureFilePerm();
     this.beginPlay();
   }
 

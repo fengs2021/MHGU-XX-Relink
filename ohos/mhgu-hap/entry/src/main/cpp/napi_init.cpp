@@ -107,6 +107,44 @@ static napi_value Touch(napi_env env, napi_callback_info info) {
   return out;
 }
 
+// 返回键 -> SDL 按键事件（Android 的返回键在 SDL 里也是 Escape）
+using KeyFn = int (*)(int, int, int);
+static napi_value Key(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3] = {nullptr, nullptr, nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  int32_t sc = 0, kc = 0, down = 1;
+  if (argc >= 1) napi_get_value_int32(env, argv[0], &sc);
+  if (argc >= 2) napi_get_value_int32(env, argv[1], &kc);
+  if (argc >= 3) napi_get_value_int32(env, argv[2], &down);
+  int rc = -1;
+  if (g_core) {
+    auto fn = reinterpret_cast<KeyFn>(dlsym(g_core, "mhgu_ohos_key"));
+    if (fn) rc = fn(sc, kc, down);
+  }
+  napi_value out = nullptr;
+  napi_create_int32(env, rc, &out);
+  return out;
+}
+
+// native 报错（plat_error_box）写进 files/last_error.txt：取走并清空，launcher 弹出对话框
+static napi_value PullError(napi_env env, napi_callback_info info) {
+  (void)info;
+  const char *app = getenv("MHGU_APP_HOME");
+  char path[1100], buf[2048] = {0};
+  snprintf(path, sizeof path, "%s/last_error.txt", app && *app ? app : "/data/storage/el2/base/haps/entry/files");
+  FILE *f = fopen(path, "rb");
+  if (f) {
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    buf[n] = 0;
+    fclose(f);
+    remove(path);
+  }
+  napi_value out = nullptr;
+  napi_create_string_utf8(env, buf, NAPI_AUTO_LENGTH, &out);
+  return out;
+}
+
 static napi_value Start(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3] = {nullptr, nullptr, nullptr};
@@ -153,6 +191,8 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"setHome", nullptr, SetHome, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"setEnv", nullptr, SetEnv, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"touch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"key", nullptr, Key, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"pullError", nullptr, PullError, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
   };

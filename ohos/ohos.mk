@@ -39,7 +39,7 @@ IMGUI_VK_INC :=
 
 # The host layer: linux.c is the implementation, ohos.c the app-package half (the Makefile picks platform/ohos.c).
 RT_SRC   += runtime/platform/linux.c runtime/platform/ohos_window.c runtime/platform/ohos_input.c \
-            runtime/platform/ohos_pad.c runtime/platform/ohos_gamepad.c
+            runtime/platform/ohos_pad.c runtime/platform/ohos_gamepad.c runtime/platform/ohos_ime.c
 
 # ---- dependencies (prebuilt; ohos/scripts/deps.env is the audited source of truth) -------------------
 SDL3        := prebuilt
@@ -80,7 +80,7 @@ AV_LIBS      := -L$(FFMPEG_LIB) -lavformat -lavcodec -lavutil
 # the device, not a call that happens to work for a while. --exclude-libs: shaderc (with glslang) and FFmpeg stay
 # inside, so only the runtime's own functions are exported for libmhgugame.so.
 OHOS_SYS_LIBS := -L$(SYS_LIB) -lvulkan -lnative_window -lohaudio -lohgame_controller.z -lohinputmethod \
-                 -lnative_image -lpixelmap -limage_source -lrawfile.z -lhilog_ndk.z -lace_napi.z
+                 -lnative_image -lpixelmap -limage_source -lrawfile.z -lhilog_ndk.z -lace_napi.z -lohvibrator.z
 RPATH         := -Wl,-rpath,'$$ORIGIN'
 
 LDFLAGS  := -shared -fPIC -fuse-ld=lld -Wl,--no-undefined -Wl,-soname,libmhgucore.so -Wl,-z,norelro -Wl,-Bsymbolic \

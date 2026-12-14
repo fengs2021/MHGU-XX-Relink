@@ -107,8 +107,16 @@ void android_load_env(void) {
     rt_log("[ohos] env.txt read from %s\n", path);
 }
 
-// The folder is chosen in the ArkTS shell before the runtime is entered, so there is nothing to ask here.
-void android_first_start(void) {}
+// The ArkTS shell hands the files folder over (MHGU_HOME) before the runtime is entered; the working directory has
+// to move there: main.c's own chdir sits in plat_standalone, which is skipped when MHGU_GAME_DIR is given (a folder
+// picked by the player), so mhgurecomp.ini/mods/log.txt were looked up in "/" and could not be written.
+void android_first_start(void) {
+    const char *home = android_home();
+    if (home && *home) {
+        mkdir(home, 0755);
+        if (chdir(home) != 0) rt_log("[ohos] chdir(%s) failed: %s\n", home, strerror(errno));
+    }
+}
 
 // pipelines.list / bonus/system come from the HAP's rawfile, which only ArkTS can read: the bridge writes them into
 // the files folder before starting the runtime. Nothing to unpack from inside the sandbox.
@@ -123,6 +131,16 @@ void android_mark_crash(void) {
 }
 
 void android_error_box(const char *msg) {
+    // The launcher polls this file and shows it as a dialog (an app has no OS message box; Android's SDL_ShowMessageBox
+    // ends in an AlertDialog).
+    {
+        char path[1100];
+        const char *app = getenv("MHGU_APP_HOME");
+        if (!app || !*app) app = android_home();
+        snprintf(path, sizeof path, "%s/last_error.txt", app);
+        FILE *out = fopen(path, "w");
+        if (out) { fputs(msg ? msg : "", out); fclose(out); }
+    }
 #ifdef MHGU_HAVE_HILOG
     OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "MHGU", "%{public}s", msg);
 #else

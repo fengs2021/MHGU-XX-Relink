@@ -36,3 +36,15 @@ int mhgu_ohos_touch(int phase, int64_t id, float x, float y) {
     last_y[slot] = e.tfinger.y;
     return SDL_PushEvent(&e) ? 0 : -1;
 }
+
+// The system back key (the shell's onBackPress): the game's menus and the settings panel read Escape, as SDL sends it
+// on Android. sc/kc are SDL's (SDL_SCANCODE_ESCAPE / SDLK_ESCAPE here).
+int mhgu_ohos_key(int scancode, int keycode, int down) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e.key.scancode = (SDL_Scancode)scancode;
+    e.key.key = (SDL_Keycode)keycode;
+    e.key.down = down != 0;
+    return SDL_PushEvent(&e) ? 0 : -1;
+}

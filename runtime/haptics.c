@@ -135,6 +135,61 @@ void haptics_stop(void) {
     rumble_amp = 0;
 }
 
+#elif defined(__OHOS__)
+// OHOS: the platform vibrator (libohvibrator.z.so, API 11+). No amplitude on the long-form call, so the game's rumble is
+// a short pulse renewed while it lasts (a stalled main thread cannot leave the phone buzzing) and stopped at once at 0.
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include "config.h"
+#include "rt.h"
+#include <sensors/vibrator.h>
+
+#define RUMBLE_MS     60
+#define RENEW_NS      90000000ull
+#define CHANGE_NS     20000000ull
+#define TAP_NS        25000000ull
+#define FLOOR         1311
+#define TAP_RESUME_NS 20000000ull
+
+static uint64_t g_tap_ns, g_rn_ns, g_due_ns;
+static int g_amp;
+
+static void play(int ms, Vibrator_Usage usage) {
+    Vibrator_Attribute attr = { .vibratorId = 0, .usage = usage };
+    OH_Vibrator_PlayVibration(ms, attr);
+}
+
+void haptics_tap(void) {
+    if (!config_live_touch_vibration()) return;
+    uint64_t now = plat_now_ns();
+    if (g_tap_ns && now - g_tap_ns < TAP_NS) return;
+    g_tap_ns = now;
+    play(12, VIBRATOR_USAGE_TOUCH);
+    if (g_amp && g_due_ns > now + TAP_RESUME_NS) g_due_ns = now + TAP_RESUME_NS;
+}
+
+void haptics_rumble(uint32_t v) {
+    uint32_t lo = v >> 16, hi = v & 0xFFFF, s = lo > hi ? lo : hi;
+    bool on = s >= FLOOR && config_live_phone_rumble();
+    if (!on && !g_amp) return;
+    if (!on) { OH_Vibrator_Cancel(); g_amp = 0; return; }
+    int amp = 50 + (int)(205.0f * powf(s / 65535.0f, 0.7f) + 0.5f);
+    if (amp > 255) amp = 255;
+    uint64_t now = plat_now_ns();
+    bool change = !g_amp || (abs(amp - g_amp) > 20 && now - g_rn_ns >= CHANGE_NS);
+    if (!change && now < g_due_ns) return;
+    // no amplitude on the long-form call: the pulse's length follows the strength (a stronger buzz is a longer one)
+    int ms = 25 + amp * RUMBLE_MS / 255;
+    play(ms, VIBRATOR_USAGE_MEDIA);
+    g_amp = amp, g_rn_ns = now, g_due_ns = now + RENEW_NS;
+}
+
+void haptics_stop(void) {
+    if (g_amp) OH_Vibrator_Cancel();
+    g_amp = 0;
+}
+
 #else
 void haptics_tap(void) {}
 void haptics_rumble(uint32_t v) { (void)v; }
