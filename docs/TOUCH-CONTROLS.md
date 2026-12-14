@@ -1,6 +1,6 @@
 # 手机触控方案（Android）
 
-当前触控实现基于 [gu-native v0.1.6 的 MIT 版](SOURCE-PROVENANCE.md)，入口是 `runtime/touch.cpp`。
+当前触控实现基于 gu-native v0.1.6 的 MIT 版，入口是 `runtime/touch.cpp`。
 Android 默认使用 `[Touch] Buttons = Auto`，未连接手柄时显示按键。触屏设备可在设置中编辑布局，保存到 `touch_layout_relink.txt`。
 
 > 第 1–14 节保留早期设计目标和验收计划。其中的配置示例、布局格式与功能清单仅供设计参考。实际实现见第 15–16 节，配置以 `runtime/config.c` 为准。

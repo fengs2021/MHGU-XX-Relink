@@ -28,7 +28,7 @@
 
 # MHGU Recomp
 
-> Relink adapta los controles táctiles de gu-native v0.1.6 (MIT). Los enlaces de descarga de MHGURecomp corresponden al proyecto original. Consulta el [origen del código y la distribución de Relink](docs/SOURCE-PROVENANCE.md).
+> Relink adapta los controles táctiles de gu-native v0.1.6 (MIT). Los enlaces de descarga de MHGURecomp corresponden al proyecto original.
 >
 > **Origen:** Este repositorio es una copia de [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp).
 > Todo el crédito del trabajo original corresponde a su autor, **Rokk**.
@@ -635,7 +635,7 @@ haría un paquete de una distribución; esa compilación solo funciona entonces 
 
 `make dist` crea `dist/MHGU-XX-Relink-source.zip` con los archivos bajo control de Git y muestra su SHA-256. Revisa los cambios sin confirmar antes de compartirlo. Incluye las licencias y las dependencias de compilación, sin el historial de Git, los archivos del juego, las partidas guardadas ni el código recompilado del juego.
 
-Para uso personal, después de `make gen`, `make local-dist VERSION=0.10.4` crea un archivo de escritorio en `build/private/`. `make PLATFORM=android local-apk VERSION=0.10.4` genera un APK arm64 firmado en `build-android/private/`. No distribuyas estas compilaciones, pues contienen código del juego. Consulta la [firma de Android](docs/research/android.md) y el [origen del código](docs/SOURCE-PROVENANCE.md).
+Para uso personal, después de `make gen`, `make local-dist VERSION=0.10.4` crea un archivo de escritorio en `build/private/`. `make PLATFORM=android local-apk VERSION=0.10.4` genera un APK arm64 firmado en `build-android/private/`. No distribuyas estas compilaciones, pues contienen código del juego. Consulta la [firma de Android](docs/research/android.md).
 
 ### Linux
 

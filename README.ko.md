@@ -28,7 +28,7 @@
 
 # MHGU Recomp
 
-> Relink의 터치 조작은 gu-native v0.1.6(MIT)을 기반으로 합니다. MHGURecomp 다운로드 링크는 원본 프로젝트로 연결됩니다. [Relink 소스 출처 및 배포 범위](docs/SOURCE-PROVENANCE.md)를 참고하세요.
+> Relink의 터치 조작은 gu-native v0.1.6(MIT)을 기반으로 합니다. MHGURecomp 다운로드 링크는 원본 프로젝트로 연결됩니다.
 >
 > **출처:** 이 저장소는 [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp)의 사본입니다.
 > 원본 작업에 대한 모든 공적은 원저자 **Rokk**에게 있습니다.
@@ -560,7 +560,7 @@ Linux 빌드는 FFmpeg 버전에 상관없이(설치되어 있지 않아도) 어
 
 `make dist`는 Git이 추적하는 파일의 현재 내용으로 `dist/MHGU-XX-Relink-source.zip`을 만들고 SHA-256을 출력합니다. 공유하기 전에 커밋하지 않은 변경 사항을 확인하세요. 라이선스 및 빌드 의존성을 포함하고 Git 기록, 게임 파일, 저장 데이터, 재컴파일된 게임 코드는 제외합니다.
 
-개인용 빌드는 `make gen` 이후 `make local-dist VERSION=0.10.4`로 `build/private/`에 데스크톱 압축 파일을 만들거나, `make PLATFORM=android local-apk VERSION=0.10.4`로 `build-android/private/`에 서명된 arm64 APK를 만들 수 있습니다. 이 빌드는 게임 코드를 포함하므로 배포하지 마세요. [Android 서명](docs/research/android.md) 및 [소스 출처](docs/SOURCE-PROVENANCE.md)를 참고하세요.
+개인용 빌드는 `make gen` 이후 `make local-dist VERSION=0.10.4`로 `build/private/`에 데스크톱 압축 파일을 만들거나, `make PLATFORM=android local-apk VERSION=0.10.4`로 `build-android/private/`에 서명된 arm64 APK를 만들 수 있습니다. 이 빌드는 게임 코드를 포함하므로 배포하지 마세요. [Android 서명](docs/research/android.md)를 참고하세요.
 
 ### Linux
 

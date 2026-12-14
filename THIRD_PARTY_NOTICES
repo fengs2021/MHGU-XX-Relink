@@ -3,7 +3,7 @@ below or at the indicated path.
 
 - khorne-hub/gu-native v0.1.6 (MIT), https://github.com/khorne-hub/gu-native/tree/v0.1.6
   Commit d08add74f5c68caa75f328545293d3f9f6161497. Adapted touch input, drawing and layout, camera and
-  HUD integration, game state queries, settings, translations and Android haptics. See docs/SOURCE-PROVENANCE.md.
+  HUD integration, game state queries, settings, translations and Android haptics.
 - MHGU CLOUD (MIT). Keep cloud/LICENSE and the dependency notices in cloud/licenses/ with the integration.
 - The separate servers in server/federated/ are GPL-3.0-only. See their LICENSE, LICENSE-MIT and NOTICE.md.
 - LAS Recomp: the runtime's kernel, IPC, loader, dispatch and NVN object code and the Maxwell shader translator

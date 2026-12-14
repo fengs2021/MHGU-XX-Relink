@@ -28,7 +28,7 @@
 
 # MHGU Recomp
 
-> This fork uses touch controls adapted from gu-native v0.1.6 (MIT). The download links below refer to upstream MHGURecomp. See [source and distribution notes](docs/SOURCE-PROVENANCE.md) for Relink.
+> This fork uses touch controls adapted from gu-native v0.1.6 (MIT). The download links below refer to upstream MHGURecomp.
 >
 > **Source:** This repository is a copy of [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp).
 > All credit for the original work goes to its author, **Rokk**.
@@ -586,7 +586,7 @@ distribution package would; that build then only runs with that FFmpeg version.
 
 `make dist` writes `dist/MHGU-XX-Relink-source.zip` from the tracked working files and prints its SHA-256. Review uncommitted edits before sharing. The ZIP includes licenses and build dependencies, without Git history, game files, saves or recompiled game code.
 
-For personal use after `make gen`, `make local-dist VERSION=0.10.4` creates a desktop archive in `build/private/`. `make PLATFORM=android local-apk VERSION=0.10.4` creates a signed arm64 APK in `build-android/private/`. These builds include game code. Keep them private. See [Android signing](docs/research/android.md) and [source provenance](docs/SOURCE-PROVENANCE.md).
+For personal use after `make gen`, `make local-dist VERSION=0.10.4` creates a desktop archive in `build/private/`. `make PLATFORM=android local-apk VERSION=0.10.4` creates a signed arm64 APK in `build-android/private/`. These builds include game code. Keep them private. See [Android signing](docs/research/android.md).
 
 ### Linux
 

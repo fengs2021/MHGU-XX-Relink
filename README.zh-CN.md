@@ -28,7 +28,7 @@
 
 # MHGU Recomp
 
-> Relink 的触控基于 gu-native v0.1.6（MIT）。本文中的上游下载链接指向 MHGURecomp。关于本分支的来源与打包范围，请看[源码来源与分发说明](docs/SOURCE-PROVENANCE.md)。
+> Relink 的触控基于 gu-native v0.1.6（MIT）。本文中的上游下载链接指向 MHGURecomp。
 >
 > **来源：** 本仓库复制自 [morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp)，原始项目的代码与贡献均归原作者 **Rokk** 所有。
 
@@ -417,7 +417,7 @@ make -j4 GAME=/c/path/to/game      # compile everything into build/
 
 `make dist` 将 Git 已跟踪文件的当前内容打包到 `dist/MHGU-XX-Relink-source.zip`，并输出 SHA-256。包内保留许可和构建依赖，不含 Git 历史、游戏文件、存档或重编译游戏代码。打包前请核对尚未提交的改动。
 
-自用时，先运行 `make gen`。`make local-dist VERSION=0.10.4` 在 `build/private/` 生成桌面压缩包，`make PLATFORM=android local-apk VERSION=0.10.4` 在 `build-android/private/` 生成签名的 arm64 APK。这些构建含游戏代码，请勿分发。详见 [Android 签名](docs/research/android.md)和[源码来源与分发说明](docs/SOURCE-PROVENANCE.md)。
+自用时，先运行 `make gen`。`make local-dist VERSION=0.10.4` 在 `build/private/` 生成桌面压缩包，`make PLATFORM=android local-apk VERSION=0.10.4` 在 `build-android/private/` 生成签名的 arm64 APK。这些构建含游戏代码，请勿分发。详见 [Android 签名](docs/research/android.md)。
 
 ### Linux
 

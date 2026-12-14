@@ -1,7 +1,7 @@
 # Android build (planned 2026-10-25, assessed and started 2026-10-31: runs in the emulator)
 
 Relink supports on-screen touch controls and Bluetooth or USB controllers. A local playable APK contains
-recompiled game code. Build it for personal use with your own dump. See [source provenance](../SOURCE-PROVENANCE.md).
+recompiled game code. Build it for personal use with your own dump.
 
 Status (2026-10-31, branch feat/android-build): the APK builds (x86_64 for the emulator, arm64-v8a for phones), and in
 the Android 15 emulator the game boots, translates its shaders, and quick-hunts into quest 101 with everything drawn

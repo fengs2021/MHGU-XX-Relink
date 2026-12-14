@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = 'MHGU-XX-Relink-source'
-NOTICES = {'LICENSE', 'THIRD_PARTY_NOTICES', 'docs/SOURCE-PROVENANCE.md', 'cloud/LICENSE',
+NOTICES = {'LICENSE', 'THIRD_PARTY_NOTICES', 'cloud/LICENSE',
            'cloud/licenses/Android-dependencies.txt', 'cloud/licenses/PC-dependencies.txt',
            'server/federated/LICENSE', 'server/federated/LICENSE-MIT', 'server/federated/NOTICE.md',
            'third_party/adrenotools/LICENSE', 'third_party/cimgui/LICENSE', 'third_party/cimgui/imgui/LICENSE.txt',
