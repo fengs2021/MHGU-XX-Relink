@@ -192,7 +192,8 @@ struct Index {
       this.directMode = (await pref.get(K_DIRECT, 0) as number) === 1;
       if (gDir.length > 0) this.gameDir = gDir;
       probe(ctx, 'restore game_dir=' + gDir + ' cfg_dir=' + this.cfgDir);
-      // 先恢复授权，再探测写权限：picker 的 URI 授权在进程重启后会失效，必须先 activatePermission 才能按路径写。
+      // 恢复配置目录授权：activate 可能被系统拒（Operation not permitted），但只要 persist 授权还在就继续直读，
+      // 最终以写探针为准（fileprobe 实证：activate 失败但 native 能读写）。
       if (cUri.length > 0) {
         this.cfgUri = cUri;
         await this.armGrant(cUri, true);
@@ -253,8 +254,15 @@ struct Index {
       await fileShare.activatePermission(pol);
       return true;
     } catch (e) {
-      probe(this.ctx, 'activatePermission failed: ' + this.err(e));
-      return false;
+      // 这版系统（HarmonyOS 6）上 activatePermission 会抛 Operation not permitted，但 persist 授权仍在，
+      // native POSIX open 照样能读；不要因此放弃直读，交给后面的写探针去判定真实可用性。
+      probe(this.ctx, 'activatePermission failed (continuing with persisted grant): ' + this.err(e));
+      try {
+        const st = await fileShare.checkPersistentPermission(pol) as boolean[];
+        return st.length > 0 && st[0];
+      } catch (e2) {
+        return false;
+      }
     }
   }
 

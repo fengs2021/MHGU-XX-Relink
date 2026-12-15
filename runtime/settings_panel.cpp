@@ -227,9 +227,9 @@ const Theme &theme() {
 }
 ImVec4 vec(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 // The Mods tab: the mods folder's state (modorder.h), which is saved with the rest of the settings
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
 constexpr int PAGES = 10, FRIENDS_PAGE = 4, MISC_PAGE = 5, MODS_PAGE = 6, CHEATS_PAGE = 7, APP_PAGE = 8,
-              ANDROID_PAGE = 9;  // (Android: the tab for its own settings)
+              ANDROID_PAGE = 9;  // (Android/OHOS: the tab for its own settings)
 #else
 constexpr int PAGES = 9, FRIENDS_PAGE = 4, MISC_PAGE = 5, MODS_PAGE = 6, CHEATS_PAGE = 7, APP_PAGE = 8;
 #endif
@@ -2265,7 +2265,7 @@ void reset_section() {
         c.aspect_ratio = f.aspect_ratio;
         c.fov = f.fov;
         c.ui_anchor = f.ui_anchor;
-#if defined(MHGU_DUAL_SCREEN) && !defined(__ANDROID__)  // (Android: on its own tab)
+#if defined(MHGU_DUAL_SCREEN) && !defined(__ANDROID__) && !defined(MHGU_OHOS)  // (Android/OHOS: on its own tab)
         c.second_display = f.second_display;
         SDL_strlcpy(c.bottom_panels, f.bottom_panels, sizeof c.bottom_panels);
         c.bottom_background = f.bottom_background;
@@ -2398,7 +2398,7 @@ void reset_section() {
         for (int i = 0; i < (int)cheat_tab.draft.size(); ++i)
             cheat_tab.draft[i] = 1;
         break;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
     case ANDROID_PAGE:
         SDL_strlcpy(c.save_dir, f.save_dir, sizeof c.save_dir);
         c.backups_on = f.backups_on;
@@ -2419,7 +2419,7 @@ void reset_section() {
         c.menu_scale = f.menu_scale;
         c.menu_confirm = f.menu_confirm;
         SDL_strlcpy(c.save_location, f.save_location, sizeof c.save_location);
-#ifndef __ANDROID__  // (Android: on its own tab)
+#if !defined(__ANDROID__) && !defined(MHGU_OHOS)  // (Android/OHOS: on its own tab)
         c.backups_on = f.backups_on;
         c.save_backups = f.save_backups;
 #endif
@@ -2708,7 +2708,7 @@ void dual_screen_rows(std::vector<Row> &r) {
     Config &c = s.draft;
     header(r, "dual.header", tr("Dual screen"));
     bool there = config_second_display_available();
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
     add_bool(r, "dual", "Bottom screen (dual-screen handheld)", &c.second_display, ini("SecondDisplay"));
     r.back().help = tr("MHXX's bottom screen on this device's second screen: the item bar, the map, the Hunter Arts and the other panels you pick leave the main screen and show there, and touching them works like on the 3DS (use a Hunter Art, the item, switch the target). For dual-screen handhelds such as the AYN Thor; needs a device with a second screen.");
 #else
@@ -2718,13 +2718,13 @@ void dual_screen_rows(std::vector<Row> &r) {
 #endif
     if (!there) {  // (no second display: greyed out, the setting kept as it is)
         r.back().enabled = false;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
         r.back().value = tr("No second screen");
 #else
         r.back().value = tr("No second monitor");
 #endif
     }
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(MHGU_OHOS)
     // (with the options while it is on, and also while it is greyed out: Windowed is how a PC with one monitor gets it)
     if (c.second_display || !there) {
         add_choice(
@@ -2735,7 +2735,7 @@ void dual_screen_rows(std::vector<Row> &r) {
 #endif
     if (!there) return;
     if (!c.second_display) return;  // (its options only while it is on)
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
     add_bool(r, "dual.swap", "Swap screens", &c.swap_screens, ini("SwapScreens"));
     r.back().help = tr("The game on the second screen and the bottom screen on the one the app opened on, for devices whose second screen is the top one (such as the Retroid Dual Screen add-on). Applies at Save; keep it within 15 seconds or the screens switch back by themselves.");
 #endif
@@ -2769,7 +2769,7 @@ void dual_screen_rows(std::vector<Row> &r) {
         r, "dual.wallpaper", "Bottom screen wallpaper", (int)(at - files.begin()), shown,
         [files](int v) { SDL_strlcpy(s.draft.bottom_wallpaper, files[(size_t)v].c_str(), sizeof s.draft.bottom_wallpaper); },
         ini("Wallpaper"));
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
     r.back().help = tr("Your own pictures: put 24-bit BMP files in the wallpapers folder in the app's files (Files folder above lets you reach it). They are scaled to cover the bottom screen.");
 #else
     r.back().help = tr("Your own pictures: put 24-bit BMP files in the wallpapers folder beside the game. They are scaled to cover the bottom screen.");
@@ -2820,7 +2820,7 @@ std::vector<Row> main_rows() {
         add_choice(
             r, "anchor", "HUD anchor", c.ui_anchor - 1, {"16:9", "21:9", "32:9", tr("Edges")},
             [](int v) { c.ui_anchor = v + 1; }, ini("UIAnchor"));
-#if defined(MHGU_DUAL_SCREEN) && !defined(__ANDROID__)  // (Android: on its own tab)
+#if defined(MHGU_DUAL_SCREEN) && !defined(__ANDROID__) && !defined(MHGU_OHOS)  // (Android/OHOS: on its own tab)
         dual_screen_rows(r);
 #endif
         break;
@@ -2853,13 +2853,15 @@ std::vector<Row> main_rows() {
         }
         header(r, "graphics.header", tr("Graphics"));
         add_bool(r, "show.fps", "FPS counter", &c.show_fps, ini("ShowFPS"));
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
         add_choice(r, "show.battery", "Battery indicator", c.show_battery, {tr("Off"), tr("With FPS counter"), tr("By itself")},
                    [](int v) { c.show_battery = v; }, ini("ShowBattery"));
         r.back().help = tr("The battery's charge, in the FPS counter's box or in a box of its own (drag it like the FPS counter).");
+#ifndef MHGU_OHOS  // (OHOS has no temperature getter)
         add_choice(r, "show.temperature", "Temperature", c.show_temperature, {tr("Off"), tr("Celsius"), tr("Fahrenheit")},
                    [](int v) { c.show_temperature = v; }, ini("ShowTemperature"));
         r.back().help = tr("The device's temperature (its battery's) under the FPS counter, or in a box of its own when the FPS counter is off.");
+#endif
 #endif
         number(r, "fps", "Frame rate limit", &c.fps, (int)lo("FPS"), (int)hi("FPS"), 1, ini("FPS"));
         {  // left / right: one frame per second more or less; Confirm: the common ones
@@ -3012,7 +3014,7 @@ std::vector<Row> main_rows() {
         add_bool(r, "phone.rumble", "Game rumble on the phone", &c.phone_rumble, ini("PhoneRumble"));
         {  // (the layout editor is worked by fingers: offered where there is a touch screen)
             bool touch_edit = true;
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(MHGU_OHOS)
             int ntouch = 0;
             SDL_free(SDL_GetTouchDevices(&ntouch));
             touch_edit = ntouch > 0;
@@ -3213,7 +3215,7 @@ std::vector<Row> main_rows() {
             r.back().help = tr("This version's changes, from its release notes. The updater saved them when it installed this version.");
         }
         add_bool(r, "bonus", "Bonus content", &c.bonus_content, ini("BonusContent"));
-#ifndef __ANDROID__  // (Android: its own tab's Save folder)
+#if !defined(__ANDROID__) && !defined(MHGU_OHOS)  // (Android/OHOS: its own tab's Save folder)
         header(r, "save.header", tr("Save data"));
         text(r, "save.location", "Save folder", c.save_location, sizeof c.save_location,
              *c.save_location ? c.save_location : tr("Default folder"), ini("SaveLocation"));
@@ -3237,23 +3239,41 @@ std::vector<Row> main_rows() {
         r.back().help = tr("Puts the save backups in a backups folder in the save folder again, after Save and a restart. Backups in the other folder are left where they are.");
 #endif
         break;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
     case ANDROID_PAGE: {  // (Android/data can't be written by the player's file managers: the app copies files in and out)
         header(r, "files.header", tr("App files"));
+#ifdef MHGU_OHOS
+        const char *files = std::getenv("MHGU_HOME");
+        if (!files || !*files) files = "";
+        const char *problem = "";
+#else
         const char *files = android_files_folder(), *problem = android_files_folder_problem();
+#endif
         action(r, "files.folder", tr("Files folder"), []() { ui_request_import(8); });
+#ifdef MHGU_OHOS
+        r.back().value = *files ? files : tr("App folder (default)");
+        r.back().help = std::string(tr("Keeps the app's files (settings, save, mods, cheats, screenshots, log.txt) in the folder the launcher chose. Open the folder picker again from here."));
+#else
         r.back().value = *files ? files : *problem ? tr("App folder (chosen folder not usable)") : tr("App folder (default)");
         r.back().help = std::string(tr("Keeps the app's files (settings, save, mods, cheats, screenshots, log.txt) in a folder you choose, so you can open them with this device's file managers: the app's own folder, in Android/data, can't be opened by them. The app copies its files there (it asks before replacing older files already there) and closes; start it again. The game files are used where they are. Android asks for \"All files access\".")) +
                         (*problem ? std::string("\n\n") + problem : std::string());
+#endif
         action(r, "files.folder.reset", tr("Use the app's folder"), []() { ui_request_import(9); }, *files != 0 || *problem != 0);
         r.back().help = tr("Keeps the app's files in its own folder again: they are copied back (it asks before replacing older files already there) and the app closes. The files in the chosen folder are left where they are.");
         header(r, "save.header", tr("Save data"));
+#ifdef MHGU_OHOS
+        action(r, "save.folder", "Save folder", []() { ui_request_import(4); });
+        const char *save_folder = std::getenv("MHGU_SAVE_DIR");
+        r.back().value = (save_folder && *save_folder) ? save_folder : tr("Save folder follows the config folder");
+        r.back().help = tr("Save folder follows the config folder chosen by the launcher.");
+#else
         text(r, "save.folder", "Save folder", c.save_dir, sizeof c.save_dir, *c.save_dir ? c.save_dir : tr("App folder (default)"),
              ini("SaveFolder"));
         r.back().activate = []() { ui_request_import(4); };
         r.back().help = tr("Where the save is kept, so syncing software can keep it the same on your devices: pick the same folder on each. The folder holds save_0, like the PC version's save folder. Android asks for \"All files access\" so the app can use a folder outside its own. Press Save, then restart the app. Your current save is not moved: use Export save first to put it there.");
         action(r, "save.folder.reset", tr("Use the app's folder"), []() { s.draft.save_dir[0] = 0; }, *c.save_dir != 0);
         r.back().help = tr("Keeps the save in the app's own folder again (after Save and a restart). The save in the other folder is left where it is.");
+#endif
         add_bool(r, "backups", "Save backups", &c.backups_on, ini("Backups"));
         r.back().help = tr("Each time the game saves, the save's files are copied to a folder named after the date and time. To restore one, close the game and copy its files into save_0. Off: no backups are made; those already made stay where they are.");
         number(r, "backups.kept", "Backups to keep", &c.save_backups, (int)lo("BackupsKept"), (int)hi("BackupsKept"), 1, ini("BackupsKept"));
@@ -3273,6 +3293,7 @@ std::vector<Row> main_rows() {
         r.back().help = tr("Adds a mod from a .zip file anywhere on this device. The app checks the zip's layout and offers to fix it if the game couldn't find the mod's files. Close and reopen the app to load it.");
         action(r, "import.mod.folder", tr("Import mod (folder)"), []() { ui_request_import(6); });
         r.back().help = tr("Adds a mod from a folder anywhere on this device. The app checks the folder's layout and offers to fix it if the game couldn't find the mod's files. Close and reopen the app to load it.");
+#ifndef MHGU_OHOS  // (OHOS uses the system driver)
         action(r, "driver", tr("Vulkan driver"), []() { ui_request_import(13); });
         {
             char label[256];
@@ -3280,6 +3301,7 @@ std::vector<Row> main_rows() {
             r.back().value = *label ? label : tr("System driver (default)");
         }
         r.back().help = tr("Which Vulkan driver the game runs on: this device's own, or one you imported (a Mesa Turnip build, for example) into the app's drivers folder. The screen lists the drivers it finds and takes a .zip. The app restarts to use the new one. Only a driver built for this device's GPU works; a driver that cannot be opened is logged and the game starts on the system one.");
+#endif
         action(r, "import.game", tr("Import game files"), []() { ui_request_import(1); });
         r.back().help = tr("Copies the exefs and romfs folders into the app from any folder on this device, replacing the game files it has, and uses them from now on. The app closes afterwards.");
 #ifdef MHGU_DUAL_SCREEN
@@ -3291,7 +3313,7 @@ std::vector<Row> main_rows() {
     }
     spacer(r, "actions.gap");  // (Save and Reset this tab, and on Menu Options Restart and Exit game, apart)
     if (s.page == APP_PAGE) {
-#ifndef __ANDROID__  // (Android can't start the app again from itself: close it and open it again)
+#if !defined(__ANDROID__) && !defined(MHGU_OHOS)  // (Android/OHOS can't start the app again from itself: close it and open it again)
         action(r, "restart", tr("Restart"), []() { push(View::Restart, "dialog.cancel"); });
 #endif
         action(r, "exit", tr("Exit game"), []() { push(View::Exit, "dialog.cancel"); });
@@ -4245,8 +4267,10 @@ void settings_panel(bool *open) {
             first_page((s.page + PAGES - 1) % PAGES);
         const char *pages[] = {"Display", "Graphics & Audio", "Controls", "Network", "Friends", "Misc", "Mods", "Cheats",
                                "Menu Options"
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
                                , "Android"
+#elif defined(MHGU_OHOS)
+                               , "OHOS"
 #endif
         };
         float avail = ImGui::GetContentRegionAvail().x;
@@ -4461,7 +4485,7 @@ void settings_panel(bool *open) {
     {  // (the folder Save folder's or Game files folder's picker chose: the picker ran on the window's thread)
         char folder[sizeof s.draft.save_dir];
         int which = ui_take_picked_folder(folder, sizeof folder);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MHGU_OHOS)
         if (which == 4) SDL_strlcpy(s.draft.save_dir, folder, sizeof s.draft.save_dir);
         if (which == 7) SDL_strlcpy(s.draft.game_dir, folder, sizeof s.draft.game_dir);
 #else
