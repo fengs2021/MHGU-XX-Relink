@@ -73,6 +73,7 @@ extern "C" {
 #include "hle/chat.h"
 #include "settings_locale.h"
 #include "settings_panel.h"
+#include "encyclopedia.h"
 #include "touch.h"
 
 extern "C" volatile uint64_t g_present_count;  // (runtime/rt.h: frames the game presented)
@@ -209,7 +210,11 @@ static ImGuiKey key_of(SDL_Scancode sc, SDL_Keycode kc) {
 static void set_open(bool open) {
     g_forge_open = open;
     if (!open) g_forge_over = false;  // (the settings under it, if any, come back)
+#ifdef MHGU_OHOS
+    g_open = open || g_settings_open || encyclopedia_visible();  // (the encyclopedia can outlive the settings window)
+#else
     g_open = open || g_settings_open;
+#endif
     SDL_Window *w = ui_window();
     if (g_open) SDL_ShowCursor();  // (full screen hides it: runtime/ui.c)
     else if (w && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN)) SDL_HideCursor();
@@ -708,6 +713,9 @@ void overlay_init_early(void) {
     context_init(nullptr, nullptr, 0);
     g_enabled = true;
 #endif
+#ifdef MHGU_OHOS
+    encyclopedia_init();  // decompress the embedded database before its first draw
+#endif
 }
 
 void overlay_init(const char *font_path, const char *cjk_font, float font_size) {
@@ -1141,6 +1149,10 @@ static bool tex_create_failed(ImTextureData *) { return false; }
 void overlay_frame(void *cpu) {
     if (!g_ready) return;
     std::lock_guard<std::mutex> frame(g_frame_lock);
+#ifdef MHGU_OHOS
+    // The encyclopedia can be opened from the settings and stay open after it closes: keep the overlay alive.
+    if (g_open && !g_settings_open && !g_forge_open && !encyclopedia_visible()) set_open(false);
+#endif
     if (!g_settings_open) { bool closed = false; settings_panel(&closed); }
     bool open = g_open, free_render = forge_plugins_have(FORGE_IMGUI_FREE_RENDER);
     uint64_t now = SDL_GetTicksNS();
@@ -1240,6 +1252,9 @@ void overlay_frame(void *cpu) {
         if (!keep) set_open(false);
     }
     forge_imgui_run(cpu, FORGE_IMGUI_FREE_RENDER);
+#ifdef MHGU_OHOS
+    encyclopedia_draw((float)w, (float)h);
+#endif
     if (paused) draw_paused();
     if (notice) draw_notice(now, scale);
     if (chat) draw_chat(line, now, scale);

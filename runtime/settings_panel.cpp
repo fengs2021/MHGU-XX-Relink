@@ -11,6 +11,7 @@
 #include "cheats.h"
 #include "forge.h"
 #include "overlay.h"
+#include "encyclopedia.h"
 #include "keymap.h"
 #include "modorder.h"
 #include "net/net.h"
@@ -59,8 +60,7 @@ static void open_cloud() {
 #ifdef MHGU_OHOS
     ohos_cloud_request(save.c_str());
     return;
-#endif
-#ifdef __ANDROID__
+#elif defined(__ANDROID__)
     auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     if (!env || env->PushLocalFrame(8) < 0) return;
     auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
@@ -227,9 +227,12 @@ const Theme &theme() {
 }
 ImVec4 vec(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 // The Mods tab: the mods folder's state (modorder.h), which is saved with the rest of the settings
-#if defined(__ANDROID__) || defined(MHGU_OHOS)
+#if defined(MHGU_OHOS)
+constexpr int PAGES = 11, FRIENDS_PAGE = 4, MISC_PAGE = 5, MODS_PAGE = 6, CHEATS_PAGE = 7, APP_PAGE = 8,
+              ANDROID_PAGE = 9, DB_PAGE = 10;  // (OHOS: the MHGU encyclopedia, last tab after the platform page)
+#elif defined(__ANDROID__)
 constexpr int PAGES = 10, FRIENDS_PAGE = 4, MISC_PAGE = 5, MODS_PAGE = 6, CHEATS_PAGE = 7, APP_PAGE = 8,
-              ANDROID_PAGE = 9;  // (Android/OHOS: the tab for its own settings)
+              ANDROID_PAGE = 9;  // (Android: the tab for its own settings)
 #else
 constexpr int PAGES = 9, FRIENDS_PAGE = 4, MISC_PAGE = 5, MODS_PAGE = 6, CHEATS_PAGE = 7, APP_PAGE = 8;
 #endif
@@ -606,6 +609,42 @@ void first_page(int page) {
     s.scroll = 0;
     s.error.clear();
 }
+#ifdef MHGU_OHOS
+// ---- Chinese phone layout (OHOS): mirror the old MHGU-Relink screenshot. Everything here is presentation only;
+// the page index still drives the same settings via page_rows()/first_page() as every other platform. ----
+// Display names for the (unchanged) pages, keyed by the same index as `pages[]` below. The old phone menu shows
+// eight Chinese tabs; the new base has ten pages, so the extra ones (Friends/Misc/Menu Options/OHOS) keep their
+// own names rather than being merged - no page's function changes.
+const char *ohos_tab_name(int page) {
+    switch (page) {
+    case 0: return tr("Display");          // 显示
+    case 1: return tr("Graphics & Audio"); // 画面与音频
+    case 2: return tr("Controls");         // 控制
+    case 3: return tr("Multiplayer");      // 联机
+    case 4: return tr("Friends");          // 好友
+    case 5: return tr("Misc");             // 杂项
+    case 6: return tr("Mods & Cheats");    // 模组与金手指
+    case 7: return tr("Cheats");           // 金手指
+    case 8: return tr("Menu Options");     // 菜单选项
+    case 9: return tr("OHOS");             // OHOS (the pre-existing 10th tab)
+    case 10: return tr("MHGU Database");   // MHGU 百科 (encyclopedia)
+    default: return tr("System");
+    }
+}
+// The subtitle under the page name in the top band ("... / Quality" in the old screenshot): the first section
+// header of the current page, when there is one.
+const char *ohos_page_subtitle(int page) {
+    switch (page) {
+    case 0: return tr("Display");
+    case 1: return tr("Quality");           // 质量 (Graphics page's first section)
+    case 2: return tr("Controls");
+    case 3: return tr("Network");
+    case 6: return tr("Mods");
+    case 7: return tr("Cheats");
+    default: return "";
+    }
+}
+#endif
 void discard() {
     s.draft = s.saved;
     acts().draft = acts().saved;
@@ -2776,6 +2815,15 @@ void dual_screen_rows(std::vector<Row> &r) {
 #endif
 }
 #endif
+#ifdef MHGU_OHOS
+// The MHGU encyclopedia: data is embedded in the executable (encyclopedia_init at boot); this row opens the window.
+void database_rows(std::vector<Row> &r) {
+    header(r, "db.head", tr("MHGU Database"));
+    action(r, "db.open", tr("Open the MHGU encyclopedia"), []() { encyclopedia_show(); });
+    r.back().value = tr("Monsters, items, quests, gear");
+    r.back().help = tr("Monsters with weak points, hitzones, materials and quests; items with prices, combines and sources; quests, weapons, armor, Palico gear, skills, decorations, Horn melodies and locations, in English and Chinese.");
+}
+#endif
 std::vector<Row> main_rows() {
     std::vector<Row> r;
     Config &c = s.draft;
@@ -3310,6 +3358,11 @@ std::vector<Row> main_rows() {
         break;
     }
 #endif
+#ifdef MHGU_OHOS
+    case DB_PAGE:
+        database_rows(r);
+        break;
+#endif
     }
     spacer(r, "actions.gap");  // (Save and Reset this tab, and on Menu Options Restart and Exit game, apart)
     if (s.page == APP_PAGE) {
@@ -3774,9 +3827,9 @@ void own_focus(ImGuiWindow *w, ImGuiID id, const ImRect &rect) {
 }
 // list: a dropdown's choices; else the view's rows (while a dropdown is open they keep its row marked, the focus being
 // in the dropdown)
-void draw_rows(std::vector<Row> &rows, bool list = false) {
+void draw_rows(std::vector<Row> &rows, bool list = false, float width_override = 0.f) {
     auto *w = ImGui::GetCurrentWindow();
-    float font = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x;
+    float font = ImGui::GetFontSize(), width = width_override > 0.f ? width_override : ImGui::GetContentRegionAvail().x;
     bool keyboard_view = s.view == View::Keyboard && !list;
     bool passive = s.dropdown.open && !list;
     float gap = ImGui::GetStyle().ItemSpacing.x;
@@ -3830,11 +3883,17 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
         if (selected && r.enabled) {
             if (!passive)
                 own_focus(w, id, rect);
+#ifdef MHGU_OHOS
+            // The old phone screenshot's selected row: a soft gold fill inside a bright gold frame.
+            w->DrawList->AddRectFilled(rect.Min, rect.Max, IM_COL32(213, 162, 79, 42), t.rounding);
+            w->DrawList->AddRect(rect.Min, rect.Max, IM_COL32(247, 226, 162, 255), t.rounding, 0, 2.f);
+#else
             if (t.bar)
                 w->DrawList->AddRectFilled(rect.Min, ImVec2(rect.Min.x + font * .22f, rect.Max.y), t.accent,
                                            t.rounding, ImDrawFlags_RoundCornersLeft);
             else if (!t.game)
                 w->DrawList->AddRect(rect.Min, rect.Max, t.accent, t.rounding, 0, 2.f);
+#endif
         }
         if (t.game && !grid)  // (Hunter: a line under each row)
             w->DrawList->AddLine(ImVec2(rect.Min.x, rect.Max.y + ImGui::GetStyle().ItemSpacing.y * .5f),
@@ -3855,6 +3914,21 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
             ImGui::RenderArrow(w->DrawList, ImVec2(p.x + rw - font * .5f - font * .7f, p.y + (h - font) * .5f), ink,
                                s.dropdown.open && s.dropdown.row == r.id ? ImGuiDir_Up : ImGuiDir_Down, .7f);
         }
+#ifdef MHGU_OHOS
+        // Phone look: an On/Off value is a green (on) or dim (off) switch instead of plain text.
+        bool on_value = r.value == tr("On") || r.value == "开" || r.value == "On";
+        bool off_value = r.value == tr("Off") || r.value == "关" || r.value == "Off";
+        if ((on_value || off_value) && r.enabled) {
+            float sw = font * 1.5f, sh = font * .8f;
+            ImVec2 c(p.x + rw - font * .5f - arrow - sw, p.y + (h - sh) * .5f);
+            w->DrawList->AddRectFilled(c, ImVec2(c.x + sw, c.y + sh),
+                                       on_value ? IM_COL32(94, 214, 96, 255) : IM_COL32(90, 96, 104, 255),
+                                       sh * .5f);
+            w->DrawList->AddCircleFilled(
+                ImVec2(c.x + (on_value ? sw - sh * .5f : sh * .5f), c.y + sh * .5f), sh * .36f,
+                IM_COL32(255, 255, 255, 240));
+        } else
+#endif
         if (!r.value.empty()) {
             std::string value = r.value + (r.cold ? " *" : "");
             float available = rw * .38f - font - arrow;
@@ -4158,9 +4232,18 @@ void settings_panel(bool *open) {
     Config before = s.draft;
     ImGuiViewport *vp = ImGui::GetMainViewport();
     float scale = s.draft.menu_scale / 100.f;
+#ifdef MHGU_OHOS
+    // Phone layout: roughly 2x type and a full-width window, so the vertical tabs, the rows and the help panel
+    // are all legible and tappable in the 2848x1320 landscape viewport (the old MHGU-Relink screenshot).
+    scale *= 1.85f;
+#endif
     float base = ImGui::GetFontSize();
     float margin = std::min(16.f, vp->WorkSize.x * .025f);
+#ifdef MHGU_OHOS
+    float width = vp->WorkSize.x - 2 * margin;
+#else
     float width = std::min(vp->WorkSize.x - 2 * margin, base * scale * 56);
+#endif
     bool sized = s.custom_size.x > 0;
     // the drawing of the controller or the keyboard: above the list in the same window, or beside it in a window of its own
     bool bv_view = s.view == View::Actions || (s.view == View::KeyCapture && (acts().capture >= 0 || s.capture_from_actions));
@@ -4242,6 +4325,9 @@ void settings_panel(bool *open) {
         close_dropdown();  // (a click elsewhere: on a row, it acts as it does with no dropdown open)
     bool pinned_guides = s.view == View::Main;
     bool clipped_body = false;
+#ifdef MHGU_OHOS
+    float ohos_nav_left = 0.f;  // right edge of the vertical tab column: where the rows begin
+#endif
     auto *window = ImGui::GetCurrentWindow();
     float spacing = ImGui::GetStyle().ItemSpacing.y;
     GuideLayout guides = guide_layout(ImGui::GetContentRegionAvail().x);
@@ -4270,12 +4356,61 @@ void settings_panel(bool *open) {
 #if defined(__ANDROID__)
                                , "Android"
 #elif defined(MHGU_OHOS)
-                               , "OHOS"
+                               , "OHOS", "MHGU Database"
 #endif
         };
         float avail = ImGui::GetContentRegionAvail().x;
         float fw = ImGui::GetFontSize();
         ImVec2 scrolling_start = ImGui::GetCursorScreenPos();
+#ifdef MHGU_OHOS
+        // Top band: "设置  ◆  画面与音频 / 质量" with Save and Close buttons on the right (old phone screenshot).
+        {
+            float pad = ImGui::GetStyle().WindowPadding.x;
+            float band_h = fw * 2.2f;
+            ImVec2 a(window->InnerRect.Min.x, window->InnerRect.Min.y);
+            ImVec2 b(window->InnerRect.Max.x, a.y + band_h);
+            auto *dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(a, b, look.game ? look.header : (look.tab & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 90),
+                              std::max(0.f, window->WindowRounding - window->WindowBorderSize));
+            float ty = a.y + (band_h - fw * 1.42f) * .5f;
+            dl->AddText(ImGui::GetFont(), fw * 1.42f, ImVec2(a.x + pad, ty), look.accent_bright, tr("Settings"));
+            float tx = a.x + pad + ImGui::CalcTextSize(tr("Settings")).x * 1.42f + fw * .8f;
+            dl->AddText(ImGui::GetFont(), fw, ImVec2(tx, ty + fw * .25f), look.accent, "◆");
+            tx += ImGui::CalcTextSize("◆").x + fw * .7f;
+            std::string crumb = std::string(ohos_tab_name(s.page));
+            const char *sub = ohos_page_subtitle(s.page);
+            if (sub && *sub) crumb += std::string(" / ") + sub;
+            dl->AddText(ImGui::GetFont(), fw * 1.05f, ImVec2(tx, ty + fw * .18f), look.text, crumb.c_str());
+            // Save / Close at the right, using the same commands as the rows and the Back key.
+            auto band_button = [&](const char *label, float right, bool enabled, std::function<void()> on_click) {
+                std::string text = tr(label);
+                ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+                ImRect r(ImVec2(right - ts.x - fw * 1.1f, a.y + (band_h - ts.y - fw * .5f) * .5f),
+                         ImVec2(right, a.y + (band_h + ts.y + fw * .5f) * .5f));
+                bool hover = enabled && ImGui::IsMouseHoveringRect(r.Min, r.Max);
+                dl->AddRectFilled(r.Min, r.Max, hover ? look.row_hover : look.tab, look.rounding);
+                dl->AddRect(r.Min, r.Max, hover ? look.accent_bright : look.accent, look.rounding, 0, 1.5f);
+                dl->AddText(ImGui::GetFont(), fw, ImVec2(r.Min.x + fw * .55f, r.Min.y + fw * .25f),
+                            enabled ? (hover ? look.accent_bright : look.text) : look.text_off, text.c_str());
+                if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) on_click();
+            };
+            float right = b.x - pad;
+            band_button("Close", right, true, [&]() { ask_back(open); });
+            right -= ImGui::CalcTextSize(tr("Close")).x + fw * 1.9f;
+            band_button("Save", right, dirty(), [&]() { s.command = Command::Save; });
+            dl->AddLine(ImVec2(a.x, b.y - 1), ImVec2(b.x, b.y - 1), look.accent, 1.5f);
+        }
+        ImVec2 tabs_start(scrolling_start.x, window->Pos.y + ImGui::GetStyle().WindowPadding.y + fw * 2.2f);
+        ImGui::SetCursorScreenPos(tabs_start);
+        float gutter = fw * .5f;
+        float tabs_width = avail * .20f;  // left column of vertical tabs
+        int columns = 1;                  // (OHOS: one tab per line, down the left side)
+        float tabw = tabs_width - gutter;
+        float tabh = fw * 1.7f;
+        int lines = PAGES;
+        float header_height = 0.f;  // tabs are beside the rows, not above them
+        (void)pages; (void)columns; (void)lines; (void)header_height;
+#else
         ImVec2 tabs_start(scrolling_start.x, window->Pos.y + ImGui::GetStyle().WindowPadding.y);
         ImGui::SetCursorScreenPos(tabs_start);
         float gutter = fw * 2.1f;
@@ -4285,7 +4420,9 @@ void settings_panel(bool *open) {
         float tabh = fw * (columns == PAGES ? 2.7f : 2.1f);
         int lines = (PAGES + columns - 1) / columns;
         float header_height = tabh * lines + ImGui::GetStyle().ItemSpacing.y * (lines - 1);
+#endif
         auto *header = ImGui::GetWindowDrawList();
+#ifndef MHGU_OHOS
         {  // (over the rows scrolled under the tabs; inside the border, with the window's rounded top corners - the
            // right one left to the window where the scrollbar is)
             float border = window->WindowBorderSize;
@@ -4302,14 +4439,58 @@ void settings_panel(bool *open) {
         SettingsIcons::draw(
             header, ImVec2(tabs_start.x + avail - fw * 1.5f, tabs_start.y + (header_height - fw) * .5f), fw,
             s.draft.button_icons, SettingsIcons::Right, 0);
+#else
+        {  // the left tab column: a slightly lit plate, its right edge a divider against the rows
+            float x0 = window->InnerRect.Min.x, y0 = tabs_start.y;
+            float x1 = x0 + tabw + fw * .5f, y1 = window->InnerRect.Max.y;
+            header->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
+                                  (look.tab & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 70));
+            header->AddLine(ImVec2(x1, y0), ImVec2(x1, y1), look.accent, 1.f);
+        }
+#endif
+        const float tab_gap = ImGui::GetStyle().ItemSpacing.y;
         for (int i = 0; i < PAGES; i++) {
+#ifdef MHGU_OHOS
+            ImGui::SetCursorScreenPos(ImVec2(tabs_start.x, tabs_start.y + i * (tabh + tab_gap)));
+#else
             if (i % columns)
                 ImGui::SameLine();
             else
                 ImGui::SetCursorPosX(tabs_start.x - ImGui::GetWindowPos().x + gutter);
+#endif
             ImGui::PushID(i);
             ImVec2 p = ImGui::GetCursorScreenPos();
             bool active = s.page == i;
+#ifdef MHGU_OHOS
+            ImU32 green = IM_COL32(94, 214, 96, 255);  // the phone menu's green on/off marker
+            ImGui::PushStyleColor(ImGuiCol_Button, active ? vec(look.row_focus) : vec(look.tab));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, vec(look.row_hover));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, look.rounding);
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            if (ImGui::Button("###tab", ImVec2(tabw, tabh)) && !s.dragged)
+                first_page(i);
+            ImGui::PopItemFlag();
+            ImGui::PopStyleVar();
+            const char *name = ohos_tab_name(i);
+            float room = tabw - fw * 1.1f, size = fw;
+            float word = ImGui::CalcTextSize(name).x;
+            if (word > room) size = fw * room / word;
+            auto label = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, room, name);
+            ImVec2 cell(p.x, p.y), cell_max(p.x + tabw, p.y + tabh);
+            if (active) {  // gold filled row with a notch pointing at the settings on its right
+                header->AddRectFilled(cell, cell_max, look.row_focus, look.rounding);
+                header->AddRect(cell, cell_max, look.accent_bright, look.rounding, 0, 2.f);
+                header->AddTriangleFilled(ImVec2(cell_max.x, (cell.y + cell_max.y) * .5f - fw * .18f),
+                                          ImVec2(cell_max.x + fw * .3f, (cell.y + cell_max.y) * .5f),
+                                          ImVec2(cell_max.x, (cell.y + cell_max.y) * .5f + fw * .18f), look.accent);
+            } else
+                header->AddRect(cell, cell_max, look.divider, look.rounding, 0, 1.f);
+            header->AddCircleFilled(ImVec2(cell.x + fw * .5f, (cell.y + cell_max.y) * .5f), fw * .13f,
+                                    active ? green : look.text_off);
+            header->AddText(ImGui::GetFont(), size,
+                            ImVec2(cell.x + fw * .85f, cell.y + (tabh - label.y) * .5f),
+                            active ? look.accent_bright : look.text_dim, name, nullptr, room);
+#else
             ImGui::PushStyleColor(ImGuiCol_Button, vec(active ? look.tab_active : look.tab));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, vec(look.row_hover));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, look.rounding);
@@ -4318,14 +4499,11 @@ void settings_panel(bool *open) {
                 first_page(i);
             ImGui::PopItemFlag();
             ImGui::PopStyleVar();
-            // A label wraps at its spaces; one word wider than the tab is drawn smaller instead of
-            // being cut in two
             const char *name = tr(pages[i]);
             float room = tabw - fw * .5f, size = fw;
             float word = ImGui::CalcTextSize(name).x;
             if (!strchr(name, ' ') && word > room) size = fw * room / word;
             auto label = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, room, name);
-            // (Gold: the names centred, the other tabs dimmed, the active one underlined in its middle)
             bool named = look.bar || look.game;
             float indent = named ? (tabw - label.x) * .5f : fw * .25f;
             ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), size,
@@ -4337,9 +4515,11 @@ void settings_panel(bool *open) {
                 ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x + inset, p.y + tabh - 3),
                                                           ImVec2(p.x + tabw - inset, p.y + tabh), look.accent,
                                                           named && !look.game ? 2.f : 0.f);
+#endif
             ImGui::PopStyleColor(2);
             ImGui::PopID();
         }
+#ifndef MHGU_OHOS
         if (look.bar) {  // (Gold: a rule under the tabs, gold at the sides and fading out in the middle)
             float y = tabs_start.y + header_height + ImGui::GetStyle().ItemSpacing.y * .5f;
             float mid = (window->InnerRect.Min.x + window->InnerRect.Max.x) * .5f;
@@ -4352,6 +4532,13 @@ void settings_panel(bool *open) {
         ImGui::SetCursorScreenPos(
             ImVec2(scrolling_start.x, scrolling_start.y + header_height + ImGui::GetStyle().ItemSpacing.y));
         float body_top = tabs_start.y + header_height + ImGui::GetStyle().ItemSpacing.y;
+#else
+        // Body starts to the right of the vertical tab column, not below it.
+        float body_left = tabs_start.x + tabw + fw;
+        ImGui::SetCursorScreenPos(ImVec2(body_left, tabs_start.y));
+        float body_top = tabs_start.y;
+        ohos_nav_left = body_left;
+#endif
         s.header_bottom = body_top - window->Pos.y;
         ImGui::PushClipRect(ImVec2(window->ClipRect.Min.x, std::min(body_top, window->ClipRect.Max.y)),
                             window->ClipRect.Max, true);
@@ -4452,8 +4639,20 @@ void settings_panel(bool *open) {
         focus("move.accept");
     else
         navigate(s.dropdown.open ? options : rows, s.dropdown.open);
+#ifdef MHGU_OHOS
+    // The old phone screenshot puts the help in a bordered panel on the far right; reserve a column for it and
+    // keep the settings list to its left.
+    float ohos_help_w = ImGui::GetFontSize() * 15.f;
+    float ohos_help_x = window->InnerRect.Max.x - ohos_help_w - ImGui::GetStyle().WindowPadding.x;
+    bool ohos_side_help = s.view == View::Main && ohos_help_x - ohos_nav_left > ImGui::GetFontSize() * 14.f;
+    float ohos_rows_w = ohos_side_help ? ohos_help_x - ImGui::GetStyle().ItemSpacing.x - ohos_nav_left : 0.f;
+    draw_rows(rows, false, ohos_rows_w);
+    float help_wrap = ohos_side_help ? ohos_help_w - ImGui::GetStyle().WindowPadding.x * 2
+                                     : window->InnerRect.GetWidth() - 2 * ImGui::GetStyle().WindowPadding.x;
+#else
     draw_rows(rows);
     float help_wrap = window->InnerRect.GetWidth() - 2 * ImGui::GetStyle().WindowPadding.x;
+#endif
     std::string help;
     if (s.view == View::Main) {  // (the row moved to, or the one the mouse moved onto)
         static std::string last_focus;
@@ -4526,6 +4725,20 @@ void settings_panel(bool *open) {
         ImGui::PopClipRect();
     if (pinned_guides)
         ImGui::PopClipRect();
+#ifdef MHGU_OHOS
+    if (pinned_guides && ohos_side_help) {  // far-right help panel with a border, like the old phone screenshot
+        auto *draw = window->DrawList;
+        float pad = ImGui::GetStyle().WindowPadding.x;
+        float y0 = window->InnerRect.Min.y + ImGui::GetFontSize() * 2.2f;
+        float y1 = guide_top;
+        ImRect help_rect(ImVec2(ohos_help_x, y0), ImVec2(window->InnerRect.Max.x, y1));
+        draw->AddRectFilled(help_rect.Min, help_rect.Max,
+                            (look.tab & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 70));
+        draw->AddRect(help_rect.Min, help_rect.Max, look.accent, look.rounding, 0, 1.5f);
+        if (!help.empty())
+            draw_help(draw, ImVec2(help_rect.Min.x + pad, help_rect.Min.y + pad), look.text_dim, help, help_wrap);
+    } else
+#endif
     if (pinned_guides && help_area > 0) {
         auto *draw = window->DrawList;
         float x0 = window->InnerRect.Min.x, x1 = window->InnerRect.Max.x, pad = ImGui::GetStyle().WindowPadding.x;

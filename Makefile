@@ -281,7 +281,7 @@ RTFLAGS  += -DMHGU_NULL_BACKEND
 RT_SRC   := $(filter-out runtime/nvn/vulkan/%,$(RT_SRC))
 RT_CXX   :=
 else
-RT_CXX   := $(O)/rt/nvn/vulkan/vma.o $(FSR_OBJ) $(O)/sgsr2/src/sgsr2_glsl.o
+RT_CXX   := $(O)/rt/encyclopedia_ui.o $(O)/rt/nvn/vulkan/vma.o $(FSR_OBJ) $(O)/sgsr2/src/sgsr2_glsl.o
 ifeq ($(PLATFORM),android)
 # opening a custom driver in a linker namespace (runtime/nvn/vulkan/ns_dlopen.cpp; arm64 only, a stub elsewhere)
 RT_CXX   += $(O)/rt/nvn/vulkan/ns_dlopen.o $(if $(filter arm64-v8a,$(ABI)),$(O)/linkernsbypass/android_linker_ns.o $(O)/linkernsbypass/elf_soname_patcher.o $(O)/adrenotools/driver.o)
@@ -420,6 +420,10 @@ $(O)/rt/%.o: runtime/%.c $(RT_HDRS)
 
 $(O)/rt/forge_imgui.o: runtime/forge_imgui_thunks.inc $(IMGUI)/cimgui.h
 $(O)/rt/forge_imgui.o: RTFLAGS += -DCIMGUI_NO_EXPORT -Wno-unused-variable
+
+$(O)/rt/encyclopedia_ui.o: runtime/encyclopedia_ui.cpp runtime/encyclopedia.h runtime/config.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(IMGUIFLAGS) $(IMGUI_VK_INC) -Wall -Iruntime -c $< -o $@
 
 $(O)/rt/overlay.o: runtime/overlay.cpp runtime/overlay.h runtime/forge.h runtime/touch.h
 	@mkdir -p $(dir $@)
