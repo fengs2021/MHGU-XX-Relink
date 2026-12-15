@@ -22,8 +22,6 @@ export class CancelFlag {
   cancelled: boolean = false;
 }
 
-class CancelledError extends Error {}
-
 const encoder: util.TextEncoder = new util.TextEncoder();
 const XML_PROPFIND: string = '<?xml version="1.0" encoding="utf-8"?>'
   + '<d:propfind xmlns:d="DAV:"><d:prop>'
@@ -135,7 +133,7 @@ function requestTls(token: string, method: string, path: string, extraHeaders: s
       merged.set(new Uint8Array(part), raw.byteLength);
       raw = merged.buffer as ArrayBuffer;
       waitStart = Date.now();
-      if (cancel && cancel.cancelled) finish(new CancelledError('已取消'));
+      if (cancel && cancel.cancelled) finish(new Error('已取消'));
       else if (done && raw.byteLength > 0) finish();
     };
     const onClose = (): void => {
@@ -152,7 +150,7 @@ function requestTls(token: string, method: string, path: string, extraHeaders: s
     cli.on('error', onError);
     cli.on('close', onClose);
     timer = setInterval((): void => {
-      if (cancel && cancel.cancelled) { finish(new CancelledError('已取消')); return; }
+      if (cancel && cancel.cancelled) { finish(new Error('已取消')); return; }
       if (!settled && Date.now() - waitStart > 30000) finish(new Error('网络请求超时（30 秒）'));
     }, 500);
     waitStart = Date.now();
@@ -163,7 +161,7 @@ function requestTls(token: string, method: string, path: string, extraHeaders: s
       ALPNProtocols: ['http/1.1']
     }).then(async (): Promise<void> => {
       if (settled) return;
-      if (cancel && cancel.cancelled) { finish(new CancelledError('已取消')); return; }
+      if (cancel && cancel.cancelled) { finish(new Error('已取消')); return; }
       const h: string = makeHeaders(token, method, path, extraHeaders);
       await cli.send(bufferOf(h));
       if (body && body.byteLength > 0) await cli.send(body);
@@ -207,7 +205,7 @@ async function requestHttp(token: string, method: 'GET' | 'PUT', url: string,
       readTimeout: 60000,
       body: body
     };
-    if (cancel && cancel.cancelled) { req.destroy(); throw new CancelledError('已取消'); }
+    if (cancel && cancel.cancelled) { req.destroy(); throw new Error('已取消'); }
     const res: http.HttpResponse = await req.request(url, opts);
     const out: RawBody = new RawBody();
     out.code = res.responseCode as number;

@@ -4,6 +4,8 @@ import { preferences } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { CancelFlag, DavItem, WebDavClient } from '../common/WebDav';
+import { isMhxx, toSwitch } from '../common/SaveConvert';
+import { encryptSecret, decryptSecret } from '../common/SecureStore';
 
 const PREF_STORE: string = 'relink-cloud';
 const K_EMAIL: string = 'user';
@@ -189,7 +191,7 @@ struct Cloud {
   private currentItem: DavItem | null = null;
   private currentLocal: string = '';
 
-  aboutToAppear(): void {
+  async aboutToAppear(): Promise<void> {
     const p: CloudParams = router.getParams() as CloudParams;
     this.systemPath = p && typeof p.system === 'string' ? p.system : '';
     const c: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -200,7 +202,7 @@ struct Cloud {
       fs.mkdirSync(this.archiveDir, true);
       this.store = preferences.getPreferencesSync(c, { name: PREF_STORE });
       this.email = String(this.store.getSync(K_EMAIL, ''));
-      this.password = String(this.store.getSync(K_PASSWORD, ''));
+      this.password = await decryptSecret(String(this.store.getSync(K_PASSWORD, '')));
     } catch (e) {
       this.status = '初始化失败：' + errText(e);
     }
@@ -244,11 +246,11 @@ struct Cloud {
     }
   }
 
-  private saveCredentials(): void {
+  private async saveCredentials(): Promise<void> {
     try {
       if (!this.store) return;
       this.store.putSync(K_EMAIL, this.email.trim());
-      this.store.putSync(K_PASSWORD, this.password.trim());
+      this.store.putSync(K_PASSWORD, await encryptSecret(this.password.trim()));
       this.store.flushSync();
       this.status = '连接设置已保存';
     } catch (e) {
@@ -292,6 +294,23 @@ struct Cloud {
 
   private backupName(): string {
     return 'MHGU_' + stamp();
+  }
+
+  private readWhole(path: string): Uint8Array {
+    const f: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    try {
+      const size: number = fs.statSync(f.fd).size;
+      const buf: ArrayBuffer = new ArrayBuffer(size);
+      let off: number = 0;
+      while (off < size) {
+        const n: number = fs.readSync(f.fd, buf, { offset: off, length: Math.min(1 << 20, size - off) });
+        if (n <= 0) break;
+        off += n;
+      }
+      return new Uint8Array(buf, 0, off);
+    } finally {
+      fs.closeSync(f.fd);
+    }
   }
 
   private writeFile(path: string, bytes: Uint8Array): void {
@@ -352,8 +371,15 @@ struct Cloud {
     try { client = this.client(); } catch (e) { this.status = errText(e); return; }
     this.task(apply ? '下载并恢复' : '下载存档', async (flag: CancelFlag): Promise<void> => {
       const raw: Uint8Array = new Uint8Array((await client.download(folder, item.name, flag)).body);
-      const system: Uint8Array = LocalZip.parse(raw, 'system');
+      let system: Uint8Array = LocalZip.parse(raw, 'system');
       this.writeFile(this.archiveDir + '/' + item.name, raw);
+      // MHXX(3DS) 存档：用当前 MHGU 存档当模板转成 MHGU 再写回（对齐 Android 的 CloudFiles.download）
+      if (isMhxx(system)) {
+        const target0: string = this.systemPath.length > 0 ? this.systemPath : this.zipPath();
+        let template: Uint8Array = new Uint8Array(0);
+        try { template = this.readWhole(target0); } catch (e) { /* no current save */ }
+        system = toSwitch(system, template);
+      }
       if (apply) {
         const target: string = this.systemPath.length > 0 ? this.systemPath : this.zipPath();
         this.writeFile(target, system);
