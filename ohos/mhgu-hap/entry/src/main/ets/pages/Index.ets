@@ -189,6 +189,25 @@ struct Index {
       const cUri = await pref.get(K_CFG_URI, '') as string;
       if (cDir.length > 0) this.cfgDir = cDir;
       this.directMode = (await pref.get(K_DIRECT, 0) as number) === 1;
+      // 上次存的是不可写的外部目录：重新探测一次（授权可能恢复），仍不可写就提示换到 Download 英文文件夹。
+      if (cDir.length > 0 && !this.directMode && !cDir.startsWith(ctx.filesDir)) {
+        let writable: boolean = false;
+        try {
+          const t: string = cDir + '/.ohos_write_probe';
+          const f: fs.File = fs.openSync(t, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+          fs.writeSync(f.fd, 'ok'); fs.closeSync(f.fd); fs.unlinkSync(t);
+          writable = true;
+        } catch (e) { /* still virtual/read-only */ }
+        if (writable) {
+          this.directMode = true;
+        } else {
+          AlertDialog.show({
+            title: '配置文件夹不可写',
+            message: '上次选的目录「' + cDir + '」不能写入，存档和配置存在应用沙箱里（卸载会丢）。\n\n建议到手机「下载」目录新建英文文件夹（如 MHGU），再到启动器点「选择配置文件夹」重新选它。',
+            confirm: { value: '知道了', action: () => {} },
+          });
+        }
+      }
       if (gDir.length > 0) this.gameDir = gDir;
       probe(ctx, 'restore game_dir=' + gDir + ' cfg_dir=' + this.cfgDir);
       if (cUri.length > 0) {
@@ -337,9 +356,23 @@ struct Index {
           canWrite = true;
         } catch (e) { /* 虚拟路径/无权限：退回沙箱 */ }
         this.directMode = canWrite;
-        this.status = '配置文件夹: ' + mapped + (canWrite ? '（直读，配置/存档直接落此目录）' : '（不可写，配置/存档仍存沙箱）');
+        if (canWrite) {
+          this.status = '配置文件夹: ' + mapped + '（直读，配置/存档直接落此目录）';
+        } else {
+          // 虚拟路径 / 只读：明确告诉用户为什么，并引导到「下载」下新建英文文件夹重选。
+          this.status = '配置文件夹不可写: ' + mapped + '（配置/存档暂存沙箱，请按提示重选）';
+          AlertDialog.show({
+            title: '这个文件夹不能写',
+            message: '所选目录是系统的虚拟/只读位置，游戏无法把存档和配置写进去（会存在应用沙箱里，换机或卸载会丢）。\n\n请到手机「下载」目录里新建一个英文名的文件夹（例如 MHGU 或 GameSaves），然后回来重新选它作为配置文件夹。\n\n路径里不要有中文、空格或特殊符号。',
+            confirm: {
+              value: '重新选择',
+              action: () => { this.pick(false); },
+            },
+            cancel: () => {},
+          });
+        }
         await this.savePref([K_CFG_DIR, mapped, K_CFG_URI, uri, K_DIRECT, canWrite ? '1' : '0']);
-        probe(ctx, 'pickConfig ok ' + mapped);
+        probe(ctx, 'pickConfig ok ' + mapped + ' canWrite=' + canWrite);
       }
     } catch (e) {
       this.status = (dirKind ? '选择游戏文件夹失败: ' : '选择配置文件夹失败: ') + this.err(e);
