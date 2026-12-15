@@ -16,6 +16,7 @@ const K_GAME_DIR: string = 'game_dir';
 const K_GAME_URI: string = 'game_uri';
 const K_CFG_DIR: string = 'config_dir';
 const K_CFG_URI: string = 'config_uri';
+const K_DIRECT: string = 'direct_mode';
 
 function mkdirs(path: string): void {
   try {
@@ -53,6 +54,7 @@ function exists(p: string): boolean {
 struct Index {
   // SURFACE 才有 surfaceId（getXComponentSurfaceId 只对 SURFACE/TEXTURE 有效）；
   // 核心侧要走 OH_NativeWindow_CreateNativeWindowFromSurfaceId，所以必须是 SURFACE。
+  @State directMode: boolean = false;
   private xc: XComponentController = new XComponentController();
   private ctx: common.UIAbilityContext | null = null;
 
@@ -74,7 +76,7 @@ struct Index {
   aboutToAppear(): void {
     const c = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.ctx = c;
-    this.cfgDir = c.filesDir; // 配置目录默认在应用沙箱
+    this.cfgDir = c.filesDir + '/home'; // 默认沙箱；玩家在启动器选了真实文件夹后 cfgDir 换成 FileUri.path 直读
     probe(c, 'Index.aboutToAppear filesDir=' + c.filesDir);
     this.offerCrashLog(c);
     this.bootstrap();
@@ -186,6 +188,7 @@ struct Index {
       const cDir = await pref.get(K_CFG_DIR, '') as string;
       const cUri = await pref.get(K_CFG_URI, '') as string;
       if (cDir.length > 0) this.cfgDir = cDir;
+      this.directMode = (await pref.get(K_DIRECT, 0) as number) === 1;
       if (gDir.length > 0) this.gameDir = gDir;
       probe(ctx, 'restore game_dir=' + gDir + ' cfg_dir=' + this.cfgDir);
       if (cUri.length > 0) {
@@ -323,8 +326,19 @@ struct Index {
         this.cfgUri = uri;
         this.cfgDir = mapped;
         await this.persistGrant(uri, true); // 读 + 写：存档与配置要落在里面
-        this.status = '配置文件夹: ' + mapped;
-        await this.savePref([K_CFG_DIR, mapped, K_CFG_URI, uri]);
+        // 探测 native 能否按真实路径写：ArkTS 用同一 fileIo 写探针（其底层就是 POSIX open），能写才开直读。
+        let canWrite: boolean = false;
+        try {
+          const t: string = mapped + '/.ohos_write_probe';
+          const f: fs.File = fs.openSync(t, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+          fs.writeSync(f.fd, 'ok');
+          fs.closeSync(f.fd);
+          fs.unlinkSync(t);
+          canWrite = true;
+        } catch (e) { /* 虚拟路径/无权限：退回沙箱 */ }
+        this.directMode = canWrite;
+        this.status = '配置文件夹: ' + mapped + (canWrite ? '（直读，配置/存档直接落此目录）' : '（不可写，配置/存档仍存沙箱）');
+        await this.savePref([K_CFG_DIR, mapped, K_CFG_URI, uri, K_DIRECT, canWrite ? '1' : '0']);
         probe(ctx, 'pickConfig ok ' + mapped);
       }
     } catch (e) {
@@ -344,18 +358,19 @@ struct Index {
     try {
       const ctx = this.ctx;
       if (ctx) mhgu.setEnv('MHGU_APP_HOME', ctx.filesDir);  // native 的 stderr 日志固定落在沙箱 files
-      // 配置/存档放沙箱：READ_WRITE_DOWNLOAD_DIRECTORY 在这版 OS 已不可授予（authResults=2 / 设置引导
-      // 12100012），native 写不了玩家选的 Download 文件夹（picker 授权只管 ArkTS 的 fileIo）。
-      // 与 Android 默认一致：files 目录。下面把所选文件夹里的存档导入沙箱。
-      const home = ctx ? ctx.filesDir + '/home' : this.cfgDir;
+      // 直读：配置/存档直接落玩家选的真实文件夹（FileUri.path，非虚拟路径），和 Android 的直读模式一致。
+      // picker 已对该 URI 做 READ|WRITE persist+activate，native 的 POSIX open 走真实路径可直接读写。
+      // 不再把存档/配置镜像进沙箱，改 ini / 存档后玩家用文件管理器就能直接看到。
+      const sandbox: string = ctx !== null ? ctx.filesDir + '/home' : this.cfgDir;
+      const home = (this.directMode && this.cfgDir.length > 0 && !this.cfgDir.startsWith(sandbox))
+        ? this.cfgDir : sandbox;
       this.ensureCjkFont(ctx, home);
-      this.importSaves(this.cfgDir, home);
       mhgu.setHome(home);
       mhgu.setEnv('MHGU_GAME_DIR', this.gameDir);
       this.errTimer = setInterval(() => this.pollError(), 1500);
       mhgu.setEnv('MHGU_SAVE_DIR', home + '/saves');
-      probe(this.ctx, 'setHome=' + home + ' MHGU_GAME_DIR=' + this.gameDir);
-      hilog.info(DOMAIN, TAG, 'home=%{public}s game=%{public}s', home, this.gameDir);
+      probe(this.ctx, 'setHome(direct)=' + home + ' MHGU_GAME_DIR=' + this.gameDir);
+      hilog.info(DOMAIN, TAG, 'direct home=%{public}s game=%{public}s', home, this.gameDir);
     } catch (e) {
       this.startError = '设置启动参数失败: ' + this.err(e);
       hilog.error(DOMAIN, TAG, 'setHome/setEnv failed: %{public}s', this.err(e));

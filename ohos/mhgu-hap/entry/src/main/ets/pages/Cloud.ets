@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import mhgu from 'libmhgu.so';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -196,7 +197,8 @@ struct Cloud {
     this.systemPath = p && typeof p.system === 'string' ? p.system : '';
     const c: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.ctx = c;
-    this.homeDir = c.filesDir + '/home';
+    const nativeHome: string = mhgu.getEnv('MHGU_HOME');
+    this.homeDir = nativeHome.length > 0 ? nativeHome : c.filesDir + '/home';
     this.archiveDir = this.homeDir + '/MHGUCloud/archives';
     try {
       fs.mkdirSync(this.archiveDir, true);

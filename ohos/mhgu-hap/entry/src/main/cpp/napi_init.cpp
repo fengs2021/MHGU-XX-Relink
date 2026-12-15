@@ -244,6 +244,19 @@ static napi_value FinishUi(napi_env env, napi_callback_info info) {
   return undef;
 }
 
+// 读取 native 的启动环境（MHGU_SAVE_DIR / MHGU_HOME），让全屏面板/云面板跟随直读模式选的目录
+static napi_value GetEnv(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1] = {nullptr};
+  char key[64] = {0};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc >= 1) { size_t n = 0; napi_get_value_string_utf8(env, argv[0], key, sizeof(key), &n); }
+  const char *v = key[0] ? getenv(key) : nullptr;
+  napi_value out = nullptr;
+  napi_create_string_utf8(env, v ? v : "", NAPI_AUTO_LENGTH, &out);
+  return out;
+}
+
 static napi_value Start(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3] = {nullptr, nullptr, nullptr};
@@ -297,6 +310,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"iniSet", nullptr, IniSet, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"takeUiRequest", nullptr, TakeUiRequest, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"finishUiRequest", nullptr, FinishUi, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"getEnv", nullptr, GetEnv, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"pullError", nullptr, PullError, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},

@@ -11,3 +11,4 @@ export const iniGet: (section: string, key: string) => string;
 export const iniSet: (section: string, key: string, value: string) => number;
 export const takeUiRequest: () => string;
 export const finishUiRequest: (result: number) => void;
+export const getEnv: (key: string) => string;
