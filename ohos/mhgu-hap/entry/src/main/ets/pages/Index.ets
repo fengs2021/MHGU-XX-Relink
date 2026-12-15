@@ -463,17 +463,34 @@ struct Index {
   }
 
   private saveDirFor(cfg: string): string {
-    const cands: string[] = [cfg + '/saves', cfg + '/Saves', cfg + '/save', cfg];
-    for (const d of cands) {
-      try {
-        if (fs.accessSync(d + '/save_0') || fs.accessSync(d)) {
-          if (fs.accessSync(d + '/save_0')) { probe(this.ctx, 'save dir = ' + d); return d; }
+    // 用 listFileSync 读真实名字，不用 accessSync 猜大小写（大小写敏感 + URI 授权下 accessSync 不可靠）。
+    try {
+      const names: string[] = fs.listFileSync(cfg);
+      probe(this.ctx, 'cfg entries: ' + names.join(','));
+      for (const n of names) {
+        if (n.toLowerCase() === 'saves' || n.toLowerCase() === 'save') {
+          try {
+            const subs: string[] = fs.listFileSync(cfg + '/' + n);
+            if (subs.indexOf('save_0') >= 0) {
+              probe(this.ctx, 'save dir = ' + cfg + '/' + n);
+              return cfg + '/' + n;   // 真实大小写，例如 Saves
+            }
+          } catch (e) { /* keep looking */ }
         }
-      } catch (e) { /* next */ }
+      }
+      // 目录存在但没有 save_0：仍用它（首次启动会创建 save_0）
+      for (const n of names) {
+        if (n.toLowerCase() === 'saves' || n.toLowerCase() === 'save') {
+          probe(this.ctx, 'save dir (no save_0 yet) = ' + cfg + '/' + n);
+          return cfg + '/' + n;
+        }
+      }
+    } catch (e) {
+      probe(this.ctx, 'saveDirFor list failed: ' + JSON.stringify(e));
     }
-    probe(this.ctx, 'save dir = ' + cfg + '/saves (default)');
-    try { fs.mkdirSync(cfg + '/saves/save_0', true); } catch (e) { /* best effort */ }
-    return cfg + '/saves';
+    probe(this.ctx, 'save dir = ' + cfg + '/Saves (default)');
+    try { fs.mkdirSync(cfg + '/Saves/save_0', true); } catch (e) { /* best effort */ }
+    return cfg + '/Saves';
   }
 
   // native 的 plat_error_box -> files/last_error.txt（Android 上是 AlertDialog）；取走后弹对话框
