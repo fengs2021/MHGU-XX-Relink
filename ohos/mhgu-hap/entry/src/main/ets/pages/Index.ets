@@ -3,6 +3,7 @@ import { picker, fileIo as fs, fileUri, fileShare } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { router } from '@kit.ArkUI';
 import mhgu from 'libmhgu.so';
 
 const DOMAIN: number = 0x4D4755;
@@ -67,6 +68,7 @@ struct Index {
   private startedSid: string = '';
   private compW: number = 0; // XComponent 的 vp 尺寸，触摸归一到 0..1 用
   private compH: number = 0;
+  private cloudTimer: number = -1;
 
   aboutToAppear(): void {
     const c = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -75,11 +77,34 @@ struct Index {
     probe(c, 'Index.aboutToAppear filesDir=' + c.filesDir);
     this.offerCrashLog(c);
     this.bootstrap();
+    this.pollCloud();
   }
 
   aboutToDisappear(): void {
     // 只是切后台/弹系统窗时不要停：Android 的 SDL Activity 在这些情况下只 pause。真正退出走返回键。
     probe(this.ctx, 'Index.aboutToDisappear (runtime kept)');
+  }
+
+  // 设置面板的 MHGU CLOUD 行由 native 置标志；取到存档路径后进入独立云面板页。
+  private pollCloud(): void {
+    if (this.cloudTimer >= 0) return;
+    this.cloudTimer = setInterval(() => {
+      try {
+        const path: string = mhgu.takeCloudRequest();
+        if (path.length > 0) {
+          router.pushUrl({ url: 'pages/Cloud', params: { system: path } });
+        }
+      } catch (e) { /* core 还没起来时忽略，下一轮继续轮询 */ }
+    }, 500);
+  }
+
+  onPageShow(): void {
+    // 从 Cloud 页返回后恢复轮询；appEvent 由 EntryAbility 的前后台回调负责。
+    this.pollCloud();
+  }
+
+  onPageHide(): void {
+    if (this.cloudTimer >= 0) { clearInterval(this.cloudTimer); this.cloudTimer = -1; }
   }
 
   onBackPress(): boolean {
@@ -312,6 +337,7 @@ struct Index {
       // 12100012），native 写不了玩家选的 Download 文件夹（picker 授权只管 ArkTS 的 fileIo）。
       // 与 Android 默认一致：files 目录。下面把所选文件夹里的存档导入沙箱。
       const home = ctx ? ctx.filesDir + '/home' : this.cfgDir;
+      this.ensureCjkFont(ctx, home);
       this.importSaves(this.cfgDir, home);
       mhgu.setHome(home);
       mhgu.setEnv('MHGU_GAME_DIR', this.gameDir);
@@ -327,6 +353,25 @@ struct Index {
 
   // 存档目录：runtime 的 fs 在 <MHGU_SAVE_DIR>/save_0 挂载存档。Android 默认是 <files>/save，
   // 旧版 Relink 的配置文件夹用 <cfg>/Saves；两种都认（有 save_0 的那个优先），玩家不用手动搬。
+
+
+  // 设置面板的 ImGui 字体需要 extras/mhgurecomp-cjk.otf（Noto Sans CJK 子集）：HAP rawfile 里带一份，
+  // 首次启动落到 MHGU_HOME（cwd），runtime 的 release_font 会按相对名找到它，中文/韩文不再是 ?。
+  private ensureCjkFont(ctx: common.UIAbilityContext | null, home: string): void {
+    if (ctx === null) return;
+    try {
+      mkdirs(home);
+      const dst = home + '/mhgurecomp-cjk.otf';
+      try { if (fs.accessSync(dst)) return; } catch (e) { /* copy below */ }
+      const bytes: Uint8Array = ctx.resourceManager.getRawFileContentSync('mhgurecomp-cjk.otf');
+      const f = fs.openSync(dst, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      fs.writeSync(f.fd, bytes.buffer);
+      fs.closeSync(f);
+      probe(ctx, 'cjk font -> ' + dst + ' (' + bytes.byteLength + ' bytes)');
+    } catch (e) {
+      probe(ctx, 'cjk font failed: ' + JSON.stringify(e));
+    }
+  }
 
   // 把所选配置文件夹里的存档（saves/ Saves/ save/ 或自身下的 save_0）导入沙箱 home/saves/save_0。
   private importSaves(src: string, home: string): void {
@@ -535,6 +580,18 @@ struct Index {
         .fontColor('#E6E6EB')
         .enabled(!this.busy)
         .onClick(() => { this.pick(false); })
+
+      Button('设置 / 云存档')
+        .width('68%')
+        .height(42)
+        .fontSize(15)
+        .backgroundColor('#1E2C28')
+        .fontColor('#D8E8DF')
+        .enabled(!this.busy)
+        .onClick(() => {
+          // 独立全屏触控面板：设置 + 云存档（对齐 Android 的独立 Activity）
+          try { router.pushUrl({ url: 'pages/SettingsPanel' }); } catch (e) { /* ignore */ }
+        })
 
       if (this.gameDir.length > 0) {
         Button('重新选择游戏文件夹')
