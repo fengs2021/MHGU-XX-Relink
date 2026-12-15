@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -74,10 +75,16 @@ void ohos_ime_start(void);                  // (runtime/platform/ohos_ime.c)
 // SDL error and any crash note is then on disk.
 static void redirect_stderr(void) {
     if (getenv("MHGU_STDERR_LOG")) return;
-    const char *app = getenv("MHGU_APP_HOME");
+    // 日志放玩家选的配置文件夹（MHGU_HOME），跟存档/配置在一起；没选时才退到沙箱。
+    const char *home = getenv("MHGU_HOME");
+    const char *app = (home && *home) ? home : getenv("MHGU_APP_HOME");
     char path[1100];
     snprintf(path, sizeof path, "%s/mhgu_stderr.log", app && *app ? app : "/data/storage/el2/base/haps/entry/files");
-    if (freopen(path, "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    // 追加模式：崩溃后下次启动不能把上一次的现场覆盖掉。每次启动打一条分隔线。
+    if (freopen(path, "a", stderr)) {
+        setvbuf(stderr, NULL, _IONBF, 0);
+        fprintf(stderr, "\n===== session %llu =====\n", (unsigned long long)time(NULL));
+    }
     flog("[window] stderr -> %s\n", path);
     {   // 一次性的 /proc/self/maps 摘要：核对 core 被装到哪、guest 窗口选中哪（调试完删）
         FILE *m = fopen("/proc/self/maps", "r");

@@ -714,7 +714,9 @@ void overlay_init_early(void) {
     g_enabled = true;
 #endif
 #ifdef MHGU_OHOS
-    encyclopedia_init();  // decompress the embedded database before its first draw
+    fprintf(stderr, "[PROBE overlay] before encyclopedia_init\n");
+    encyclopedia_init();
+    fprintf(stderr, "[PROBE overlay] after encyclopedia_init\n");
 #endif
 }
 
@@ -1253,7 +1255,9 @@ void overlay_frame(void *cpu) {
     }
     forge_imgui_run(cpu, FORGE_IMGUI_FREE_RENDER);
 #ifdef MHGU_OHOS
+    static int probe_draw_n; if (probe_draw_n++ < 2) fprintf(stderr, "[PROBE overlay] before encyclopedia_draw %d\n", probe_draw_n);
     encyclopedia_draw((float)w, (float)h);
+    if (probe_draw_n <= 2) fprintf(stderr, "[PROBE overlay] after encyclopedia_draw\n");
 #endif
     if (paused) draw_paused();
     if (notice) draw_notice(now, scale);

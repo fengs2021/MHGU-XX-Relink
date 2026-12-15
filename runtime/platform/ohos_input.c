@@ -7,9 +7,13 @@
 #define _GNU_SOURCE
 #include <SDL3/SDL.h>
 #include <stdio.h>
+#include <errno.h>
+#include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <errno.h>
+#include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -170,7 +174,12 @@ int mhgu_ohos_ini_set(const char *section, const char *key, const char *value) {
         fprintf(o, "[%s]\n%s = %s\n", section, key, value);
     }
     fclose(o);
-    if (rename(tmp, path) != 0) { remove(tmp); return -2; }
+    if (rename(tmp, path) != 0) {
+        fprintf(stderr, "[PROBE ini] rename %s -> %s failed errno=%d (%s)\n", tmp, path, errno, strerror(errno));
+        remove(tmp);
+        return -2;
+    }
+    fprintf(stderr, "[PROBE ini] wrote [%s] %s = %s\n", section, key, value);
     return 0;
 }
 

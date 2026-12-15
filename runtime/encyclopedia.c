@@ -125,7 +125,10 @@ static bool load_embedded(void) {
 }
 
 void encyclopedia_init(void) {
-    if (load_embedded()) return;
+    fprintf(stderr, "[PROBE ency] init: blob=%p size=%u\n", (const void*)encyclopedia_blob, (unsigned)encyclopedia_blob_size);
+    bool ok = load_embedded();
+    fprintf(stderr, "[PROBE ency] load_embedded=%d cats=%d entries=%d err=%s\n", ok?1:0, g_categories, g_entries_count, g_error?g_error:"none");
+    if (ok) return;
     g_error = "embedded encyclopedia data is invalid";
     LOG("[encyclopedia] %s\n", g_error);
 }

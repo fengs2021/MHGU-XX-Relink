@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#define STAGE(x) fprintf(stderr, "[MHGU_STAGE] %s\n", x)
 #include <sys/stat.h>
 #include <dirent.h>
 #include <strings.h>
@@ -232,6 +234,7 @@ void android_game_folder(char *out, size_t size);
 #endif
 
 int main(int argc, char **argv) {
+    STAGE("main-enter");
     for (int i = 1; i < argc; ++i) {
         if (!strncmp(argv[i], "--recomp-wait=", 14)) {
             char *end; unsigned long pid = strtoul(argv[i] + 14, &end, 10);
@@ -239,7 +242,9 @@ int main(int argc, char **argv) {
         }
     }
     ui_capture_launch_args(argc, argv);
+    STAGE("before-plat-init");
     plat_init();
+    STAGE("after-plat-init");
     setvbuf(stderr, NULL, _IONBF, 0);
     bool given = false;
     for (int i = 1; i < argc; i++)
@@ -284,19 +289,25 @@ int main(int argc, char **argv) {
     LOG("MHGU Recomp %s\n", MHGU_VERSION);
     { void fnprof_init(void); fnprof_init(); }
     crash_handler_install();
+    STAGE("before-ui-init");
     ui_init();
+    STAGE("after-ui-init");
 #ifndef __ANDROID__
     engine_modules_init(MHGU_VERSION);  // (the ones engine_modules/enabled.txt lists: runtime/engine_module.c)
 #endif
     {   // The renderer now rather than at the game's nvnDeviceInitialize, so the loading screen shows while the game
         // starts (Android: still there, this thread mustn't wait for a window the app may not have yet)
         void backend_init(void), backend_loading_screen(void), overlay_init_early(void);
-        overlay_init_early();  // (its indicator: ImGui's font until Forge's config is read in boot)
+        STAGE("before-overlay-init-early");
+        overlay_init_early();
+        STAGE("after-overlay-init-early");  // (its indicator: ImGui's font until Forge's config is read in boot)
 #if !defined(__ANDROID__) && !defined(MHGU_NULL_BACKEND)
         backend_init();
 #endif
         backend_loading_screen();
     }
+    STAGE("before-boot");
     boot(g_game_dir);
+    STAGE("after-boot");
     return ui_run();
 }
