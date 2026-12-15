@@ -173,3 +173,36 @@ int mhgu_ohos_ini_set(const char *section, const char *key, const char *value) {
     if (rename(tmp, path) != 0) { remove(tmp); return -2; }
     return 0;
 }
+
+// Folder/import/export requests from the settings panel (ui.c), forwarded to ArkTS: the shell owns the picker and
+// fileIo (native cannot persist-pick a URI). The shell reads these with mhgu.takeUiRequest().
+#include <stdbool.h>
+typedef struct {
+    int what;
+    char from[1100];
+    char to[1100];
+    bool running;
+} UiRequest;
+static UiRequest g_ui_req;
+static _Atomic int g_ui_pending;
+void ohos_ui_request(int what, const char *from, const char *to, bool running) {
+    g_ui_req.what = what;
+    snprintf(g_ui_req.from, sizeof g_ui_req.from, "%s", from ? from : "");
+    snprintf(g_ui_req.to, sizeof g_ui_req.to, "%s", to ? to : "");
+    g_ui_req.running = running;
+    atomic_store(&g_ui_pending, 1);
+}
+
+// Serialize into "what|from|to|running" for the NAPI string return (empty when nothing pending).
+const char *mhgu_take_ui_request(void) {
+    static char buf[2400];
+    if (!atomic_exchange(&g_ui_pending, 0)) return NULL;
+    snprintf(buf, sizeof buf, "%d|%s|%s|%d", g_ui_req.what, g_ui_req.from, g_ui_req.to, g_ui_req.running ? 1 : 0);
+    return buf;
+}
+
+// The shell finished an import/export: 1 done, 2 cancelled, 3 failed. The runtime uses this to drop the "window away"
+// flag and, after a game-files/save import, to refresh (as Android's java side does).
+static _Atomic int g_ui_result;
+void mhgu_finish_ui_request(int result) { atomic_store(&g_ui_result, result); }
+int mhgu_take_ui_result(void) { return atomic_exchange(&g_ui_result, 0); }

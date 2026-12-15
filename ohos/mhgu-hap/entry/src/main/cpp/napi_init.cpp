@@ -214,6 +214,36 @@ static napi_value IniSet(napi_env env, napi_callback_info info) {
   return out;
 }
 
+// 设置面板的导入/导出/文件夹选择请求：native 排队 -> ArkTS 取走执行
+static napi_value TakeUiRequest(napi_env env, napi_callback_info info) {
+  (void)info;
+  const char *p = nullptr;
+  if (g_core) {
+    using Fn = const char *(*)();
+    auto fn = reinterpret_cast<Fn>(dlsym(g_core, "mhgu_take_ui_request"));
+    if (fn) p = fn();
+  }
+  napi_value out = nullptr;
+  napi_create_string_utf8(env, p ? p : "", NAPI_AUTO_LENGTH, &out);
+  return out;
+}
+
+using FinishFn = void (*)(int);
+static napi_value FinishUi(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1] = {nullptr};
+  int32_t rc = 3;
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc >= 1) napi_get_value_int32(env, argv[0], &rc);
+  if (g_core) {
+    auto fn = reinterpret_cast<FinishFn>(dlsym(g_core, "mhgu_finish_ui_request"));
+    if (fn) fn((int)rc);
+  }
+  napi_value undef = nullptr;
+  napi_get_undefined(env, &undef);
+  return undef;
+}
+
 static napi_value Start(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3] = {nullptr, nullptr, nullptr};
@@ -265,6 +295,8 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"takeCloudRequest", nullptr, TakeCloud, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"iniGet", nullptr, IniGet, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"iniSet", nullptr, IniSet, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"takeUiRequest", nullptr, TakeUiRequest, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"finishUiRequest", nullptr, FinishUi, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"pullError", nullptr, PullError, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},

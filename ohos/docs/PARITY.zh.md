@@ -16,12 +16,20 @@
 | 10 | 震动 | Haptics.java（短震 + 游戏震动） | `haptics.c` 的 `__OHOS__` 分支：`OH_Vibrator_PlayVibration`（tap 12ms TOUCH；rumble 按时长脉动 MEDIA）；已声明 `VIBRATE` | 已接，待实机验 |
 | 11 | 错误弹窗 | `SDL_ShowMessageBox` → AlertDialog | `plat_error_box` 写 `files/last_error.txt`；launcher 每 1.5s `mhgu.pullError()` → `AlertDialog.show` | 已接，待验 |
 | 12 | 崩溃日志分享 | LogActivity「Share log」 | 崩溃退出后 `home/last-run-crashed` 标记；下次启动 launcher 弹「上次运行异常退出」并把日志尾部（mhgu_stderr.log/log.txt 各 3KB）复制到剪贴板（SDK 里的 @kit.ShareKit 是空实现桩，故走剪贴板）；标记随后删除 | 已接，待验 |
-| 13 | 云存档（WebDAV） | 独立 CloudActivity + Java WebDavClient | **独立全屏页** `Cloud.ets` + `WebDav.ets`：TLS socket 手写 PROPFIND/MKCOL/DELETE、http GET/PUT、Basic auth、自检通过的 STORE+CRC32 ZIP（单 system 条目）；从设置面板 `MHGU CLOUD` 行经 `takeCloudRequest` 打开 | 已实现（账号/真机网络未验；密码存 preferences 无 Keystore；MHXX 转换未接） |
+| 13 | 云存档（WebDAV） | 独立 CloudActivity + Java WebDavClient | **独立全屏页** `Cloud.ets` + `WebDav.ets`：TLS socket 手写 PROPFIND/MKCOL/DELETE、http GET/PUT、Basic auth、自检通过的 STORE+CRC32 ZIP（单 system 条目）；从设置面板 `MHGU CLOUD` 行经 `takeCloudRequest` 打开；密码用 **HUKS AES-GCM** 硬件密钥库加密（Android Keystore 等价）；MHXX 下载用当前 MHGU 存档经 `SaveConvert.toSwitch` 转换后写回（node 自测 OK） | 已实现（账号/真机网络未验） |
 | 14 | 返回键 | 关设置面板；再按退出 | 游戏页 `onBackPress` → `mhgu.key(41,27,1/0)`（SDL ESC）；选择页才退出 | 已接，待验 |
 | 15 | 切后台/恢复 | Activity pause/resume，音频焦点处理 | EntryAbility.onBackground/onForeground → `mhgu.appEvent(1/0)` → SDL `WILL/DID_ENTER_BACKGROUND/FOREGROUND`（runtime 在 BACKGROUND 时 `touch_reset()+haptics_stop()`）；不 stop runtime | 已接，待验 |
 | 16 | 日志位置 | files/log.txt | `MHGU_HOME/log.txt`（配置目录可写时）+ `files/mhgu_stderr.log` | 同等（双份） |
 | 17 | 存档备份 | 设置 [Save Backups] | runtime 自带，同一份代码 | 同等（未验） |
 | 18 | 联机（LDN/局域网） | Ryujinx LDN / 局域网房间 | runtime 自带 net/ + zstd；`INTERNET`/`GET_NETWORK_INFO`/`GET_WIFI_INFO` 已声明；日志显示 `[ldn] friends: we show as online`（hub 服务器 144.21.34.129 不可达，测试环境问题）；用 UDP 广播不用组播 | 已接，待实网验 |
+
+## 补充：Android ImportActivity 对应（2026-12-15）
+
+- runtime `ui_request_import(1..9)` 在 OHOS 分支改为发到 `ohos_ui_request()` 队列（ui.c），ArkTS `UiRequests.ets`
+  用 `mhgu.takeUiRequest()` 取走：游戏文件导入/存档导入导出/mod 导入/文件夹选择/导出到 `<home>/export`，
+  完成后 `mhgu.finishUiRequest(result)` 回传。
+- 与 Android 的差异：直读存档/配置到玩家选的外部目录不可行（系统权限已不可授予），这些项在 UI 上明确提示
+  改用「设置 / 云存档」，不再静默失败。
 
 ## 本轮已修的坑（供复验）
 

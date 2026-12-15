@@ -543,6 +543,27 @@ int ui_run(void) {
         if (action == 13)  // (request 11: the save backups' folder)
             SDL_ShowOpenFolderDialog(folder_picked, (void *)(intptr_t)11, window,
                                      g_config.backup_location[0] ? g_config.backup_location : NULL, false);
+#ifdef MHGU_OHOS
+        // OHOS: the same folder/import/export requests as Android go to the ArkTS shell (which owns the picker and
+        // file access): what = action - 2 (1 game files, 2 save in, 3 save out, 4 save folder, 5/6 mods, 7 game folder,
+        // 8 files folder, 9 app folder), plus the folder/source and whether the game is running.
+        if ((action >= 3 && action <= 11) || action == 15) {
+            char from[1100] = "", to[1100] = "";
+            switch (action - 2) {
+                case 1: snprintf(from, sizeof from, "%s", g_game_dir); break;  // import game files
+                case 2: case 3: snprintf(from, sizeof from, "%s/save_0",
+                            getenv("MHGU_SAVE_DIR") ? getenv("MHGU_SAVE_DIR") : g_save_dir); break;
+                case 4: snprintf(from, sizeof from, "%s", g_config.save_location); break;
+                case 5: case 6: snprintf(from, sizeof from, "%s", mods_dir()); break;
+                case 7: snprintf(from, sizeof from, "%s", g_game_dir); break;
+                case 8: case 9: snprintf(from, sizeof from, "%s", getenv("MHGU_HOME") ? getenv("MHGU_HOME") : "."); break;
+                case 13: snprintf(from, sizeof from, "%s", g_config.backup_location); break;
+                default: break;
+            }
+            extern void ohos_ui_request(int what, const char *from, const char *to, bool running);
+            ohos_ui_request(action - 2, from, to, true);
+        }
+#endif
 #endif
         host_input_update();
         cheats_frame();

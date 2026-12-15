@@ -5,6 +5,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { router } from '@kit.ArkUI';
 import mhgu from 'libmhgu.so';
+import { parseUiRequest, executeUiRequest } from '../common/UiRequests';
 
 const DOMAIN: number = 0x4D4755;
 const TAG: string = 'MHGUShell';
@@ -93,6 +94,16 @@ struct Index {
         const path: string = mhgu.takeCloudRequest();
         if (path.length > 0) {
           router.pushUrl({ url: 'pages/Cloud', params: { system: path } });
+        }
+        // 设置面板的导入/导出/文件夹选择请求（Android ImportActivity 对应物）
+        const raw: string = mhgu.takeUiRequest();
+        const req = parseUiRequest(raw);
+        if (req !== null && this.ctx !== null) {
+          executeUiRequest(req, this.ctx, this.ctx.filesDir + '/home').then((r) => {
+            this.status = r.status;
+            probe(this.ctx, 'uiRequest ' + req.what + ' -> ' + r.result + ' ' + r.status);
+            try { mhgu.finishUiRequest(r.result); } catch (e) { /* ignore */ }
+          });
         }
       } catch (e) { /* core 还没起来时忽略，下一轮继续轮询 */ }
     }, 500);
