@@ -55,6 +55,7 @@ struct Index {
   // SURFACE 才有 surfaceId（getXComponentSurfaceId 只对 SURFACE/TEXTURE 有效）；
   // 核心侧要走 OH_NativeWindow_CreateNativeWindowFromSurfaceId，所以必须是 SURFACE。
   @State directMode: boolean = false;
+  @State showHelp: boolean = false;
   private xc: XComponentController = new XComponentController();
   private ctx: common.UIAbilityContext | null = null;
 
@@ -622,6 +623,34 @@ struct Index {
         .textAlign(TextAlign.Center)
         .maxLines(4)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      // 中文使用提示：对齐 Android 的三段说明（游戏文件夹 / 配置文件夹 / 导入），沿用当前深色卡片风格
+      Column() {
+        Row() {
+          Text('使用说明（点开）').fontSize(13).fontColor('#D4A94A')
+          Blank()
+          Text(this.showHelp ? '收起' : '展开').fontSize(12).fontColor('#8A8A93')
+        }
+        .width('100%')
+        .onClick(() => { this.showHelp = !this.showHelp; })
+        if (this.showHelp) {
+          Column({ space: 8 }) {
+            Text('① 游戏文件夹：选一个包含 exefs 和 romfs 的文件夹（就是你自己的游戏文件，必须 1.4.0 版本）。游戏直接读这个文件夹，不复制进来。')
+              .fontSize(12).fontColor('#C8CDD4').width('100%')
+            Text('② 配置文件夹：存档、设置、模组、截图都放这里。建议到「下载」目录新建一个英文名文件夹（如 MHGU 或 GameSaves），不要带中文或空格。能写的真实文件夹会自动开启直读，文件管理器里就能直接看到存档；虚拟或只读目录会自动退回应用沙箱并弹窗提醒。')
+              .fontSize(12).fontColor('#C8CDD4').width('100%')
+            Text('③ 导入游戏文件 / 存档：在启动器选好游戏文件夹即可直接玩；需要把游戏文件拷进应用目录时，用设置面板里的「导入游戏文件」，会显示扫描进度，可随时停止。')
+              .fontSize(12).fontColor('#C8CDD4').width('100%')
+            Text('④ 重装或换机后，重新选同一批文件夹即可继续；云存档在「设置 / 云存档」里。')
+              .fontSize(12).fontColor('#8A8A93').width('100%')
+          }
+          .padding({ top: 8 })
+        }
+      }
+      .width('88%')
+      .padding(12)
+      .backgroundColor('#1C1C22')
+      .borderRadius(10)
 
       Button(this.primaryLabel())
         .width('68%')
