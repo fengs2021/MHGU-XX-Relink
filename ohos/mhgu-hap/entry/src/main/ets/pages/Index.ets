@@ -190,7 +190,13 @@ struct Index {
       const cUri = await pref.get(K_CFG_URI, '') as string;
       if (cDir.length > 0) this.cfgDir = cDir;
       this.directMode = (await pref.get(K_DIRECT, 0) as number) === 1;
-      // 上次存的是不可写的外部目录：重新探测一次（授权可能恢复），仍不可写就提示换到 Download 英文文件夹。
+      if (gDir.length > 0) this.gameDir = gDir;
+      probe(ctx, 'restore game_dir=' + gDir + ' cfg_dir=' + this.cfgDir);
+      // 先恢复授权，再探测写权限：picker 的 URI 授权在进程重启后会失效，必须先 activatePermission 才能按路径写。
+      if (cUri.length > 0) {
+        this.cfgUri = cUri;
+        await this.armGrant(cUri, true);
+      }
       if (cDir.length > 0 && !this.directMode && !cDir.startsWith(ctx.filesDir)) {
         let writable: boolean = false;
         try {
@@ -198,9 +204,11 @@ struct Index {
           const f: fs.File = fs.openSync(t, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
           fs.writeSync(f.fd, 'ok'); fs.closeSync(f.fd); fs.unlinkSync(t);
           writable = true;
-        } catch (e) { /* still virtual/read-only */ }
+        } catch (e) { probe(ctx, 'restore write probe failed: ' + JSON.stringify(e)); }
         if (writable) {
           this.directMode = true;
+          await this.savePref([K_DIRECT, '1']);
+          probe(ctx, 'restore: cfg became writable, direct on');
         } else {
           AlertDialog.show({
             title: '配置文件夹不可写',
@@ -208,12 +216,6 @@ struct Index {
             confirm: { value: '知道了', action: () => {} },
           });
         }
-      }
-      if (gDir.length > 0) this.gameDir = gDir;
-      probe(ctx, 'restore game_dir=' + gDir + ' cfg_dir=' + this.cfgDir);
-      if (cUri.length > 0) {
-        this.cfgUri = cUri;
-        await this.armGrant(cUri, true);
       }
       if (gUri.length === 0) {
         probe(ctx, 'restore: 无已保存的游戏目录，停在选择页');
@@ -355,7 +357,7 @@ struct Index {
           fs.closeSync(f.fd);
           fs.unlinkSync(t);
           canWrite = true;
-        } catch (e) { /* 虚拟路径/无权限：退回沙箱 */ }
+        } catch (e) { probe(ctx, 'pick write probe failed: ' + JSON.stringify(e)); }
         this.directMode = canWrite;
         if (canWrite) {
           this.status = '配置文件夹: ' + mapped + '（直读，配置/存档直接落此目录）';
@@ -402,7 +404,7 @@ struct Index {
       mhgu.setHome(home);
       mhgu.setEnv('MHGU_GAME_DIR', this.gameDir);
       this.errTimer = setInterval(() => this.pollError(), 1500);
-      mhgu.setEnv('MHGU_SAVE_DIR', home + '/saves');
+      mhgu.setEnv('MHGU_SAVE_DIR', this.saveDirFor(home));
       probe(this.ctx, 'setHome(direct)=' + home + ' MHGU_GAME_DIR=' + this.gameDir);
       hilog.info(DOMAIN, TAG, 'direct home=%{public}s game=%{public}s', home, this.gameDir);
     } catch (e) {
@@ -469,8 +471,9 @@ struct Index {
         }
       } catch (e) { /* next */ }
     }
-    probe(this.ctx, 'save dir = ' + cfg + '/save (default)');
-    return cfg + '/save';
+    probe(this.ctx, 'save dir = ' + cfg + '/saves (default)');
+    try { fs.mkdirSync(cfg + '/saves/save_0', true); } catch (e) { /* best effort */ }
+    return cfg + '/saves';
   }
 
   // native 的 plat_error_box -> files/last_error.txt（Android 上是 AlertDialog）；取走后弹对话框
